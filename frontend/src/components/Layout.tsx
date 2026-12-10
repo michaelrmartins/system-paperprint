@@ -13,12 +13,12 @@ import api from '../lib/api';
 
 const APP_VERSION = '2.0.0';
 
-function LyceumStatus() {
+function PerseusStatus() {
   const [available, setAvailable] = useState<boolean | null>(null);
 
   const check = useCallback(async () => {
     try {
-      const res = await api.get<{ available: boolean }>('/health/lyceum');
+      const res = await api.get<{ available: boolean }>('/health/perseus');
       setAvailable(res.data.available);
     } catch {
       setAvailable(false);
@@ -36,11 +36,11 @@ function LyceumStatus() {
   return (
     <div
       className="mt-3 flex items-center gap-2 px-3 py-2 rounded-xl cursor-default"
-      title={available ? 'Lyceum disponível' : 'Sistema em modo de Contingência'}
+      title={available ? 'Perseus disponível' : 'Sistema em modo de Contingência'}
     >
       <span className={`shrink-0 w-2 h-2 rounded-full ${available ? 'bg-emerald-500' : 'bg-amber-400'}`} />
       <span className={`text-[12px] font-medium ${available ? 'text-gray-400 dark:text-gray-500' : 'text-amber-600'}`}>
-        Lyceum
+        Perseus
       </span>
     </div>
   );
@@ -212,12 +212,17 @@ export function Layout({ children }: { children: ReactNode }) {
       {/* Top bar */}
       <header className="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl border-b border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark">
         <div className="max-w-6xl mx-auto px-5 h-14 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5 hover:opacity-80 transition-opacity">
-            <div className="w-8 h-8 rounded-xl bg-gray-900 dark:bg-white flex items-center justify-center">
-              <Printer size={16} className="text-white dark:text-gray-900" />
-            </div>
-            <span className="text-[16px] font-semibold text-gray-900 dark:text-white tracking-tight">Paperprint</span>
-          </Link>
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/" className="shrink-0 hover:opacity-80 transition-opacity" aria-label="Paperprint — página inicial">
+              {/* "paper" artwork for the light theme, "toner" for the dark theme */}
+              <img src="/logo-light.png" alt="Paperprint" className="h-8 w-auto max-w-none select-none block dark:hidden" draggable={false} />
+              <img src="/logo-dark.png" alt="Paperprint" className="h-8 w-auto max-w-none select-none hidden dark:block" draggable={false} />
+            </Link>
+            <span className="shrink-0 h-6 w-px bg-gray-300 dark:bg-gray-700" aria-hidden="true" />
+            <span className="truncate text-[14px] font-medium text-gray-600 dark:text-gray-300 tracking-tight">
+              Faculdade de Medicina de Campos
+            </span>
+          </div>
 
           {user && (
             <div className="flex items-center gap-2">
@@ -296,7 +301,7 @@ export function Layout({ children }: { children: ReactNode }) {
               ))}
             </ul>
             <PrinterWidget />
-            <LyceumStatus />
+            <PerseusStatus />
             <NasajonStatus />
           </div>
         </nav>

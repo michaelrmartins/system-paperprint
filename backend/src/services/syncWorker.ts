@@ -1,5 +1,5 @@
 import { db } from '../db/knex.js';
-import * as lyceumClient from '../clients/lyceumClient.js';
+import * as perseusClient from '../clients/perseusClient.js';
 import * as nasajonClient from '../clients/nasajonClient.js';
 import { logger } from '../lib/logger.js';
 
@@ -13,12 +13,12 @@ async function syncPendingStudents() {
 
   for (const student of pending) {
     try {
-      const data = await lyceumClient.getStudentByRegistration(student.registration_number);
+      const data = await perseusClient.getStudentByRegistration(student.registration_number);
       await db('students').where('id', student.id).update({
-        name: data.nome_social || data.nome_compl,
-        course: data.nome_curso,
-        period: data.nome_serie,
-        person_code: data.pessoa,
+        name: data.name || student.name,
+        course: data.course,
+        period: data.period,
+        person_code: data.person_code,
         sync_status: 'synced',
         updated_at: db.fn.now(),
       });
@@ -26,13 +26,13 @@ async function syncPendingStudents() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'STUDENT_NOT_FOUND') {
-        // Student no longer exists in Lyceum — mark attention and stop retrying
+        // Student no longer exists in Perseus — mark attention and stop retrying
         await db('students').where('id', student.id).update({ sync_status: 'attention', updated_at: db.fn.now() });
-        logger.warn({ id: student.id, status: 'attention' }, 'Student not found in Lyceum — marked as attention');
+        logger.warn({ id: student.id, status: 'attention' }, 'Student not found in Perseus — marked as attention');
       } else {
-        // Lyceum temporarily unavailable — keep as pending so it retries next cycle
+        // Perseus temporarily unavailable — keep as pending so it retries next cycle
         await db('students').where('id', student.id).update({ sync_status: 'pending', updated_at: db.fn.now() });
-        logger.warn({ id: student.id, status: 'pending' }, 'Student sync failed (Lyceum unavailable) — will retry');
+        logger.warn({ id: student.id, status: 'pending' }, 'Student sync failed (Perseus unavailable) — will retry');
       }
     }
   }

@@ -13,7 +13,7 @@ import { reportRoutes } from './routes/reports.js';
 import { systemUserRoutes } from './routes/systemUsers.js';
 import { zabbixRoutes } from './routes/zabbix.js';
 import { wasteRoutes } from './routes/waste.js';
-import * as lyceumClient from './clients/lyceumClient.js';
+import * as perseusClient from './clients/perseusClient.js';
 import * as situatorClient from './clients/situatorClient.js';
 import * as nasajonClient from './clients/nasajonClient.js';
 import { requireAuth } from './middleware/auth.js';
@@ -81,8 +81,8 @@ app.get('/events/stream', async (req, reply) => {
 
 app.get('/health', async () => ({ ok: true, ts: new Date().toISOString() }));
 
-app.get('/health/lyceum', { preHandler: requireAuth(['operator', 'auditor', 'admin']) }, async () => {
-  const available = await lyceumClient.isAvailable();
+app.get('/health/perseus', { preHandler: requireAuth(['operator', 'auditor', 'admin']) }, async () => {
+  const available = await perseusClient.isAvailable();
   return { available };
 });
 

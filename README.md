@@ -43,7 +43,7 @@ docker compose up --build
 
 1. Login com `admin / Admin@1234`.
 2. Tela **Impressão** → aba **Matrícula** → informe qualquer matrícula → clicar **Identificar**.
-   - Se o Lyceum estiver disponível, os dados serão preenchidos automaticamente.
+   - Se o Perseus estiver disponível, os dados serão preenchidos automaticamente. Funcionam os dois formatos de matrícula: o antigo (ex.: `2025202067`) e o novo `AAAASSS` (ex.: `2027106`).
    - Se indisponível, o aluno é criado em modo contingência e sincronizado depois.
 3. Informe o número de folhas e confirme.
 
@@ -98,11 +98,25 @@ Operações de débito usam `SELECT ... FOR UPDATE` via `trx('students').whereIn
 
 ### Modo de contingência
 
-Quando o Lyceum está indisponível, o aluno é criado com `sync_status = 'pending'`. Um worker (`syncWorker.ts`) tenta sincronizar esses registros a cada 5 minutos. Se a tentativa falhar, o status muda para `'attention'` para intervenção manual.
+Quando o Perseus está indisponível, o aluno é criado com `sync_status = 'pending'`. Um worker (`syncWorker.ts`) tenta sincronizar esses registros a cada 5 minutos. Se a tentativa falhar, o status muda para `'attention'` para intervenção manual.
 
 ### Clientes externos isolados
 
-Cada API externa (`lyceumClient`, `situatorClient`, `vectorAIClient`) é um módulo isolado com timeout e tratamento de erro próprios, sem acoplamento ao resto da aplicação. Fáceis de mockar em testes.
+Cada API externa (`perseusClient`, `situatorClient`, `vectorAIClient`) é um módulo isolado com timeout e tratamento de erro próprios, sem acoplamento ao resto da aplicação. Fáceis de mockar em testes.
+
+### Perseus (dados acadêmicos)
+
+O Perseus substituiu o Lyceum como fonte dos dados dos alunos. O acesso é feito pelo middleware da FMC (`PERSEUS_BASE_URL`, API v2):
+
+1. `GET /pessoas/alunos/obter-por-codigo?codigo=<matrícula>` → código da pessoa
+2. `GET /pessoas/obter-por-codigo?codigo=<pessoa>&perfil=A` → nome, matrículas, status, curso e período
+3. `GET /pessoas/foto?codigo=<pessoa>` → foto (binário, convertida para base64)
+
+Liberam a impressão os status `MAT` (Matriculado) e `PMA` (Pré-Matrícula). Um aluno sem nenhuma matrícula recebe o status "Sem Matrícula", controlado pela configuração `allow_student_without_registration`. A autenticação por chave (`PERSEUS_API_KEY`) já está pronta e só é enviada quando preenchida.
+
+### Aluno ou colaborador?
+
+Códigos com 9 dígitos ou mais são sempre de aluno (formato antigo). Códigos mais curtos são ambíguos, porque a matrícula nova `AAAASSS` pode coincidir com um código de colaborador. Nesses casos o backend (`userTypeResolver.ts`) consulta o Perseus primeiro: se o aluno existir, é aluno; caso contrário, é colaborador (Nasajon). Com o Perseus fora do ar, vale o cadastro local e, por último, o formato (7 dígitos começando com `20` = aluno).
 
 ---
 
@@ -126,7 +140,7 @@ paperprint/
 └── backend/
     ├── Dockerfile
     └── src/
-        ├── clients/      # lyceumClient, situatorClient, vectorAIClient
+        ├── clients/      # perseusClient, situatorClient, vectorAIClient, nasajonClient
         ├── db/           # knex instance, migrate.ts
         ├── lib/          # logger
         ├── middleware/   # auth.ts

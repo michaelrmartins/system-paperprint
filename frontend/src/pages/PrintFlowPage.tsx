@@ -1,8 +1,11 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { CreditCard, Keyboard, Camera, ChevronRight, Plus, Trash2, RefreshCw, ArrowDown, ArrowUp, Clock, Printer, TrendingUp, TrendingDown, Briefcase, AlertTriangle, FileX } from 'lucide-react';
+import { CreditCard, Keyboard, Camera, ChevronRight, Plus, Trash2, RefreshCw, ArrowDown, ArrowUp, Clock, Printer, TrendingUp, TrendingDown, AlertTriangle, FileX } from 'lucide-react';
 import api from '../lib/api';
 import { IdentifyResult, StackedDebit, getUserIdentifier, getUserDetail } from '../types';
-import { detectUserType } from '../lib/documentUtils';
+import { resolveUserType, isAmbiguousDocument } from '../lib/documentUtils';
+import { UserAvatar } from '../components/UserAvatar';
+import { SuccessOverlay, SuccessInfo } from '../components/SuccessOverlay';
+import { computeTodayTotals, formatTodaySummary, TodayTotals } from '../lib/todaySummary';
 import { useSSE } from '../hooks/useSSE';
 import { StudentCard } from '../components/StudentCard';
 import { Modal } from '../components/Modal';
@@ -18,7 +21,7 @@ import { SYNC_STATUS_LABELS } from '../lib/format';
 const FACE_LIVE_INTERVAL_MS = 300;
 const CAMERA_PREF_KEY = 'paperprint_preferred_camera';
 
-type Step = 'identify' | 'sheets' | 'confirm' | 'done';
+type Step = 'identify' | 'sheets' | 'confirm';
 type IdentifyMethod = 'manual' | 'rfid' | 'facial';
 type FaceBox = { top: number; right: number; bottom: number; left: number };
 
@@ -91,20 +94,26 @@ function shortName(full: string): string {
   return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]}` : parts[0];
 }
 
+// Arrow keys move focus between the buttons of a row (keyboard-only lab flow)
+function handleButtonRowArrows(e: React.KeyboardEvent<HTMLDivElement>) {
+  const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+  if (step === 0 || !(e.target instanceof HTMLButtonElement)) return;
+  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+  const index = buttons.indexOf(e.target);
+  if (index === -1) return;
+  e.preventDefault();
+  buttons[(index + step + buttons.length) % buttons.length].focus();
+}
+
 function onlyNumbers(value: string): string {
   return value.replace(/\D/g, '');
 }
 
 function getNotInSystemDoc(err: unknown): string | null {
   const data = (err as { response?: { data?: { error?: string; registration_number?: string; employee_code?: string } } })?.response?.data;
-  if (data?.error === 'STUDENT_NOT_IN_LYCEUM') return data.registration_number ?? '';
+  if (data?.error === 'STUDENT_NOT_IN_PERSEUS') return data.registration_number ?? '';
   if (data?.error === 'EMPLOYEE_NOT_IN_NASAJON') return data.employee_code ?? '';
   return null;
-}
-
-// kept for backward compat in existing call sites
-function getNotInLyceumReg(err: unknown): string | null {
-  return getNotInSystemDoc(err);
 }
 
 function extractFaceErrData(err: unknown): FaceErrData | null {
@@ -172,12 +181,12 @@ export function PrintFlowPage() {
   const [stackError, setStackError] = useState('');
 
   const [confirmLoading, setConfirmLoading] = useState(false);
-  const [doneOperationId, setDoneOperationId] = useState<number | null>(null);
+  const [successInfo, setSuccessInfo] = useState<SuccessInfo | null>(null);
   const [errorModal, setErrorModal] = useState('');
 
   const [recentOps, setRecentOps] = useState<RecentOperation[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
-  const [notInLyceumModal, setNotInLyceumModal] = useState<{ registration_number: string; confirm: () => void } | null>(null);
+  const [notInSystemModal, setNotInSystemModal] = useState<{ registration_number: string; confirm: () => void } | null>(null);
 
   // Student detail modal (triggered from recent ops list)
   const [selectedRecent, setSelectedRecent] = useState<{ id: number; registration_number: string; name: string; user_type?: string } | null>(null);
@@ -185,9 +194,6 @@ export function PrintFlowPage() {
   const [recentStudentDetail, setRecentStudentDetail] = useState<IdentifyResult | null>(null);
   const [recentFullHistory, setRecentFullHistory] = useState<FullHistory | null>(null);
   const [recentModalOpsPage, setRecentModalOpsPage] = useState(1);
-
-  // Done step auto-reset countdown
-  const [doneCountdown, setDoneCountdown] = useState(10);
 
   const [addingLoan, setAddingLoan] = useState(false);
   const [loanIdentifyMethod, setLoanIdentifyMethod] = useState<IdentifyMethod>('manual');
@@ -199,6 +205,7 @@ export function PrintFlowPage() {
 
   // Waste registration (print errors & blank pages)
   const [wasteModal, setWasteModal] = useState<'error' | 'blank' | null>(null);
+  const [todayTotals, setTodayTotals] = useState<TodayTotals | null>(null);
   const [todayWaste, setTodayWaste] = useState<{ error_sheets: number; blank_sheets: number; events: WasteEventItem[] }>({ error_sheets: 0, blank_sheets: 0, events: [] });
   const [wasteSheets, setWasteSheets] = useState('');
   const [wasteLoading, setWasteLoading] = useState(false);
@@ -258,10 +265,12 @@ export function PrintFlowPage() {
   const loadRecentOps = useCallback(async () => {
     setRecentLoading(true);
     try {
-      const [opsRes, wasteRes] = await Promise.all([
+      const [opsRes, wasteRes, todayRes] = await Promise.all([
         api.get<{ operations: RecentOperation[] }>('/print/operations/recent?limit=10'),
         api.get<{ error_sheets: number; blank_sheets: number; events: WasteEventItem[] }>('/waste/today'),
+        api.get<{ total_printed: number }[]>('/students/today'),
       ]);
+      setTodayTotals(computeTodayTotals(todayRes.data));
       setRecentOps(opsRes.data.operations);
       setTodayWaste(wasteRes.data);
     } catch {
@@ -292,6 +301,20 @@ export function PrintFlowPage() {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [step]);
+
+  // Esc — sheets: back to identification keeping the typed registration; confirm: back to sheets.
+  // Ignored while a modal is open (the modal handles its own Esc).
+  useEffect(() => {
+    if (step !== 'sheets' && step !== 'confirm') return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      if (step === 'confirm') setStep('sheets');
+      else cancelToIdentify();
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focus "Avançar" button after loan modal closes with sufficient balance
   useEffect(() => {
@@ -516,10 +539,10 @@ export function PrintFlowPage() {
     } catch (err) {
       const data = extractFaceErrData(err);
       setFaceBox(data?.box ?? null);
-      if (data?.error === 'STUDENT_NOT_IN_LYCEUM') {
+      if (data?.error === 'STUDENT_NOT_IN_PERSEUS') {
         stopLiveLoop();
         const reg = data.registration_number ?? '';
-        setNotInLyceumModal({
+        setNotInSystemModal({
           registration_number: reg,
           confirm: async () => {
             const forceImage = captureFrame();
@@ -562,10 +585,10 @@ export function PrintFlowPage() {
     } catch (err) {
       const data = extractFaceErrData(err);
       setFaceBox(data?.box ?? null);
-      if (data?.error === 'STUDENT_NOT_IN_LYCEUM' || data?.error === 'EMPLOYEE_NOT_IN_NASAJON') {
+      if (data?.error === 'STUDENT_NOT_IN_PERSEUS' || data?.error === 'EMPLOYEE_NOT_IN_NASAJON') {
         stopLiveLoop();
         const doc = data.registration_number ?? data.employee_code ?? '';
-        setNotInLyceumModal({
+        setNotInSystemModal({
           registration_number: doc,
           confirm: async () => {
             const forceImage = captureFrame();
@@ -602,7 +625,7 @@ export function PrintFlowPage() {
     setIdentifying(true);
     setIdentifyError('');
     try {
-      const userType = detectUserType(doc);
+      const userType = await resolveUserType(doc);
       let res;
       if (userType === 'student') {
         res = await api.post<IdentifyResult>(
@@ -623,7 +646,7 @@ export function PrintFlowPage() {
     } catch (err) {
       const notInSystem = getNotInSystemDoc(err);
       if (notInSystem !== null) {
-        setNotInLyceumModal({ registration_number: notInSystem, confirm: () => identifyByManual(true) });
+        setNotInSystemModal({ registration_number: notInSystem, confirm: () => identifyByManual(true) });
         return;
       }
       setIdentifyError(extractApiError(err));
@@ -645,9 +668,9 @@ export function PrintFlowPage() {
       setIdentifyMethodUsed('rfid');
       setStep('sheets');
     } catch (err) {
-      const reg = getNotInLyceumReg(err);
+      const reg = getNotInSystemDoc(err);
       if (reg !== null) {
-        setNotInLyceumModal({ registration_number: reg, confirm: () => identifyByRFID(hex, true) });
+        setNotInSystemModal({ registration_number: reg, confirm: () => identifyByRFID(hex, true) });
         return;
       }
       setIdentifyError(extractApiError(err));
@@ -743,7 +766,7 @@ export function PrintFlowPage() {
     if (!doc) return;
     setLoanLoading(true);
     try {
-      const userType = detectUserType(doc);
+      const userType = await resolveUserType(doc);
       const primaryId = identifyResult?.user.id;
       const primaryType = identifyResult?.user_type;
       let res;
@@ -764,7 +787,7 @@ export function PrintFlowPage() {
     } catch (err) {
       const doc2 = getNotInSystemDoc(err);
       if (doc2 !== null) {
-        setNotInLyceumModal({ registration_number: doc2, confirm: () => addLoanByManual(true) });
+        setNotInSystemModal({ registration_number: doc2, confirm: () => addLoanByManual(true) });
         return;
       }
       setErrorModal(extractApiError(err));
@@ -788,7 +811,7 @@ export function PrintFlowPage() {
     } catch (err) {
       const doc = getNotInSystemDoc(err);
       if (doc !== null) {
-        setNotInLyceumModal({ registration_number: doc, confirm: () => addLoanByRFID(true) });
+        setNotInSystemModal({ registration_number: doc, confirm: () => addLoanByRFID(true) });
         return;
       }
       setErrorModal(extractApiError(err));
@@ -817,8 +840,8 @@ export function PrintFlowPage() {
         stacked_debits: enrichedDebits,
         identify_method: identifyMethodUsed,
       });
-      setDoneOperationId(res.data.operation_id);
-      setStep('done');
+      setSuccessInfo({ operationId: res.data.operation_id, sheets: parseInt(sheets), name: identifyResult.user.name });
+      reset();
     } catch (err) {
       setErrorModal(extractApiError(err));
     } finally {
@@ -837,9 +860,32 @@ export function PrintFlowPage() {
     setDebits([]);
     setLoanStudents([]);
     setStackError('');
-    setDoneOperationId(null);
     stopCamera();
   }, [stopCamera]);
+
+  const clearSuccess = useCallback(() => setSuccessInfo(null), []);
+
+  // Registration not found → cancel: the Modal gives focus back to the field the
+  // number was typed in; select it so the operator can retype straight away.
+  const cancelNotInSystem = () => {
+    setNotInSystemModal(null);
+    setTimeout(() => {
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement) el.select();
+      // Submitted with the mouse: the (disabled while loading) button lost focus, so there is
+      // nothing to restore — fall back to the main registration field.
+      else if (step === 'identify') registrationInputRef.current?.select();
+    }, 0);
+  };
+
+  // Cancel from the sheets step: keep the typed registration selected so the
+  // operator can retype it or fix a single digit.
+  const cancelToIdentify = () => {
+    const typed = identifyMethodUsed === 'manual' ? registration : '';
+    reset();
+    setRegistration(typed);
+    if (typed) setTimeout(() => registrationInputRef.current?.select(), 0);
+  };
 
   const switchMethod = (method: IdentifyMethod) => {
     setIdentifyMethod(method);
@@ -867,7 +913,7 @@ export function PrintFlowPage() {
     if (!doc || !blankIdentified) return;
     setBlankLoanLoading(true); setBlankLoanError('');
     try {
-      const userType = detectUserType(doc);
+      const userType = await resolveUserType(doc);
       const endpoint = userType === 'student' ? '/students/identify/manual' : '/employees/identify/manual';
       const body = userType === 'student' ? { registration_number: doc } : { employee_code: doc };
       const res = await api.post<IdentifyResult>(endpoint, body);
@@ -962,19 +1008,6 @@ export function PrintFlowPage() {
     }
   };
 
-  // Auto-reset 10 seconds after a successful print
-  useEffect(() => {
-    if (step !== 'done') return;
-    setDoneCountdown(10);
-    const interval = setInterval(() => {
-      setDoneCountdown((prev) => {
-        if (prev <= 1) { clearInterval(interval); reset(); return 0; }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [step, reset]);
-
   const handleCameraCycle = useCallback(() => {
     if (cameras.length > 1) {
       const idx = cameras.findIndex((c) => c.deviceId === selectedCameraId);
@@ -1016,28 +1049,19 @@ export function PrintFlowPage() {
           {/* Manual */}
           {identifyMethod === 'manual' && (
             <div className="space-y-3">
-              {(() => {
-                const detectedType = registration.length > 0 ? detectUserType(registration) : null;
-                return (
-                  <div className="relative">
-                    <Input
-                      ref={registrationInputRef}
-                      label={detectedType === 'employee' ? 'Código / CPF (Funcionário)' : 'Matrícula'}
-                      value={registration}
-                      onChange={(e) => setRegistration(onlyNumbers(e.target.value))}
-                      onKeyDown={(e) => e.key === 'Enter' && identifyByManual()}
-                      placeholder="Somente números"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                    />
-                    {detectedType === 'employee' && (
-                      <span className="absolute right-3 top-8 flex items-center gap-1 text-[12px] text-blue-500 font-medium pointer-events-none">
-                        <Briefcase size={12} /> Funcionário
-                      </span>
-                    )}
-                  </div>
-                );
-              })()}
+              <div className="relative">
+                <Input
+                  ref={registrationInputRef}
+                  // Short codes may be a new AAAASSS registration or an employee code: resolved on submit
+                  label={registration.length > 0 && !isAmbiguousDocument(registration) ? 'Matrícula' : 'Matrícula / Código'}
+                  value={registration}
+                  onChange={(e) => setRegistration(onlyNumbers(e.target.value))}
+                  onKeyDown={(e) => e.key === 'Enter' && identifyByManual()}
+                  placeholder="Somente números"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                />
+              </div>
               <Button onClick={() => identifyByManual()} loading={identifying} className="w-full justify-center">
                 Identificar <ChevronRight size={17} />
               </Button>
@@ -1140,7 +1164,12 @@ export function PrintFlowPage() {
       {/* ── Recent operations list (identify step only) ── */}
       {step === 'identify' && (
         <div className="space-y-2">
-          <p className="text-[12px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest px-1">Últimas operações</p>
+          <div className="flex items-baseline justify-between gap-3 px-1">
+            <p className="shrink-0 text-[12px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest">Últimas operações</p>
+            {todayTotals && (
+              <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">{formatTodaySummary(todayTotals, todayWaste)}</p>
+            )}
+          </div>
 
           {recentLoading ? (
             <div className="flex justify-center py-6"><Spinner size="sm" /></div>
@@ -1175,7 +1204,7 @@ export function PrintFlowPage() {
                         {op.user_detail ? ` · ${op.user_detail}` : (op.student_course ? ` · ${op.student_course}` : '')}
                         {!op.user_detail && op.student_period ? ` · ${op.student_period}` : ''}
                         {op.user_type === 'employee' && (
-                          <span className="ml-1 text-blue-400">· Func.</span>
+                          <span className="ml-1 text-blue-400">· Colab.</span>
                         )}
                       </p>
                     </div>
@@ -1212,7 +1241,7 @@ export function PrintFlowPage() {
                         <p className="text-[12px] text-gray-400 dark:text-gray-500 mt-0.5">
                           {e.type === 'blank' && e.user_identifier ? `${e.user_identifier} · ` : ''}
                           {e.operator_login}
-                          {e.type === 'blank' && e.user_type === 'employee' ? ' · Func.' : ''}
+                          {e.type === 'blank' && e.user_type === 'employee' ? ' · Colab.' : ''}
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-0.5 shrink-0">
@@ -1302,8 +1331,11 @@ export function PrintFlowPage() {
 
             {stackError && <p className="mt-3 text-[14px] text-red-500">{stackError}</p>}
 
-            <div className="flex gap-2 mt-5">
-              <Button variant="secondary" onClick={reset} size="sm">Cancelar</Button>
+            <div className="flex gap-2 mt-5" onKeyDown={handleButtonRowArrows}>
+              <Button variant="secondary" onClick={cancelToIdentify} size="sm">
+                <span className="font-mono text-[12px] text-gray-400 dark:text-gray-500 leading-none">(esc)</span>
+                Cancelar
+              </Button>
               <Button
                 ref={advanceButtonRef}
                 onClick={handleSheetsNext}
@@ -1326,7 +1358,7 @@ export function PrintFlowPage() {
 
             <div className="space-y-3 mb-5">
               <div className="flex justify-between text-[15px]">
-                <span className="text-gray-500 dark:text-gray-400">{identifyResult.user_type === 'employee' ? 'Funcionário' : 'Aluno'}</span>
+                <span className="text-gray-500 dark:text-gray-400">{identifyResult.user_type === 'employee' ? 'Colaborador' : 'Aluno'}</span>
                 <span className="font-medium text-gray-900 dark:text-white">{identifyResult.user.name}</span>
               </div>
               <div className="flex justify-between text-[15px]">
@@ -1338,7 +1370,7 @@ export function PrintFlowPage() {
                   <p className="text-[13px] text-gray-500 dark:text-gray-400 mb-2">Distribuição:</p>
                   {debits.map((d) => (
                     <div key={`${d.user_type}:${d.user_id}`} className="flex justify-between text-[14px] py-1">
-                      <span className="text-gray-600 dark:text-gray-300">{d.name} ({d.identifier}){d.user_type === 'employee' ? ' · Func.' : ''}</span>
+                      <span className="text-gray-600 dark:text-gray-300">{d.name} ({d.identifier}){d.user_type === 'employee' ? ' · Colab.' : ''}</span>
                       <span className="font-medium">{d.sheets_to_debit} folhas</span>
                     </div>
                   ))}
@@ -1346,8 +1378,9 @@ export function PrintFlowPage() {
               )}
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex gap-2" onKeyDown={handleButtonRowArrows}>
               <Button variant="secondary" onClick={() => setStep('sheets')} size="sm">
+                <span className="font-mono text-[12px] text-gray-400 dark:text-gray-500 leading-none">(esc)</span>
                 Voltar
               </Button>
               <Button onClick={confirmPrint} loading={confirmLoading} className="flex-1 justify-center" autoFocus>
@@ -1358,31 +1391,7 @@ export function PrintFlowPage() {
         </div>
       )}
 
-      {/* ── Step: Done ── */}
-      {step === 'done' && (
-        <div className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark p-8 text-center animate-scaleIn">
-          <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center mx-auto mb-4">
-            <svg className="w-7 h-7 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-          </div>
-          <h2 className="text-[18px] font-semibold text-gray-900 dark:text-white">Impressão registrada</h2>
-          <p className="text-[14px] text-gray-500 dark:text-gray-400 mt-1">Operação #{doneOperationId}</p>
-          <Button onClick={reset} className="mt-6 mx-auto" autoFocus>
-            Nova operação
-          </Button>
-          <p className="text-[12px] text-gray-300 dark:text-gray-600 mt-3">
-            Voltando automaticamente em {doneCountdown}s
-          </p>
-          {/* Countdown progress bar */}
-          <div className="mt-2 mx-auto w-32 h-0.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gray-300 dark:bg-gray-600 rounded-full transition-none"
-              style={{ width: `${(doneCountdown / 10) * 100}%` }}
-            />
-          </div>
-        </div>
-      )}
+      <SuccessOverlay info={successInfo} onDone={clearSuccess} />
 
       {/* ── Add loan modal ── */}
       <Modal
@@ -1602,7 +1611,7 @@ export function PrintFlowPage() {
         {!blankIdentified && (
           <>
             <p className="text-[14px] text-gray-500 dark:text-gray-400 mb-4">
-              Folhas em branco debitam a cota do solicitante. Informe a matrícula ou código do funcionário.
+              Folhas em branco debitam a cota do solicitante. Informe a matrícula ou código do colaborador.
             </p>
             <Input
               label="Matrícula / Código"
@@ -1615,7 +1624,7 @@ export function PrintFlowPage() {
                 if (!doc) { setBlankUserError('Informe a matrícula ou código.'); return; }
                 setBlankUserLoading(true); setBlankUserError('');
                 try {
-                  const userType = detectUserType(doc);
+                  const userType = await resolveUserType(doc);
                   const res = await api.post<IdentifyResult>(
                     userType === 'student' ? '/students/identify/manual' : '/employees/identify/manual',
                     userType === 'student' ? { registration_number: doc } : { employee_code: doc },
@@ -1642,7 +1651,7 @@ export function PrintFlowPage() {
                   if (!doc) { setBlankUserError('Informe a matrícula ou código.'); return; }
                   setBlankUserLoading(true); setBlankUserError('');
                   try {
-                    const userType = detectUserType(doc);
+                    const userType = await resolveUserType(doc);
                     const res = await api.post<IdentifyResult>(
                       userType === 'student' ? '/students/identify/manual' : '/employees/identify/manual',
                       userType === 'student' ? { registration_number: doc } : { employee_code: doc },
@@ -1671,14 +1680,7 @@ export function PrintFlowPage() {
             <>
               {/* Primary user card */}
               <div className="flex items-center gap-3 p-3 mb-3 rounded-2xl bg-gray-50/80 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800">
-                {blankIdentified.photo ? (
-                  <img src={`data:image/jpeg;base64,${blankIdentified.photo}`} alt={blankIdentified.user.name}
-                    className="w-10 h-10 rounded-xl object-cover border border-white/60 dark:border-white/10 shadow-sm shrink-0" />
-                ) : (
-                  <div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400 dark:text-gray-500 text-base font-semibold shrink-0">
-                    {blankIdentified.user.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar result={blankIdentified} size="sm" />
                 <div className="flex-1 min-w-0">
                   <p className="text-[14px] font-semibold text-gray-900 dark:text-white truncate">{blankIdentified.user.name}</p>
                   <p className="text-[12px] text-gray-500 dark:text-gray-400 mt-0.5">{getUserIdentifier(blankIdentified.user, blankIdentified.user_type)}</p>
@@ -1781,7 +1783,7 @@ export function PrintFlowPage() {
                   <p className="text-[12px] text-gray-400 dark:text-gray-500 uppercase tracking-wide">Distribuição</p>
                   {blankDebits.map((d) => (
                     <div key={`${d.user_type}:${d.user_id}`} className="flex justify-between text-[13px]">
-                      <span className="text-gray-600 dark:text-gray-300">{shortName(d.name)} ({d.identifier}){d.user_type === 'employee' ? ' · Func.' : ''}</span>
+                      <span className="text-gray-600 dark:text-gray-300">{shortName(d.name)} ({d.identifier}){d.user_type === 'employee' ? ' · Colab.' : ''}</span>
                       <span className="font-medium text-gray-800 dark:text-gray-100">{d.sheets_to_debit} fls</span>
                     </div>
                   ))}
@@ -1789,7 +1791,7 @@ export function PrintFlowPage() {
               )}
               {blankDebits.length === 1 && (
                 <div className="flex justify-between text-[14px]">
-                  <span className="text-gray-500 dark:text-gray-400">{blankIdentified.user_type === 'employee' ? 'Funcionário' : 'Aluno'}</span>
+                  <span className="text-gray-500 dark:text-gray-400">{blankIdentified.user_type === 'employee' ? 'Colaborador' : 'Aluno'}</span>
                   <span className="font-medium text-gray-900 dark:text-white">{shortName(blankIdentified.user.name)}</span>
                 </div>
               )}
@@ -1811,7 +1813,7 @@ export function PrintFlowPage() {
       <Modal
         open={!!selectedRecent}
         onClose={() => setSelectedRecent(null)}
-        title={selectedRecent?.user_type === 'employee' ? 'Detalhes do Funcionário' : 'Detalhes do Aluno'}
+        title={selectedRecent?.user_type === 'employee' ? 'Detalhes do Colaborador' : 'Detalhes do Aluno'}
         size="xl"
       >
         {recentDetailLoading ? (
@@ -1820,28 +1822,12 @@ export function PrintFlowPage() {
           <div className="space-y-5">
             {/* Header */}
             <div className="flex gap-4">
-              <div className="shrink-0">
-                {recentStudentDetail.photo ? (
-                  <img
-                    src={`data:image/jpeg;base64,${recentStudentDetail.photo}`}
-                    alt={recentStudentDetail.user.name}
-                    className="w-16 h-16 rounded-xl object-cover border border-white/60 dark:border-white/10 shadow-sm"
-                  />
-                ) : recentStudentDetail.user_type === 'employee' ? (
-                  <div className="w-16 h-16 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 flex items-center justify-center text-blue-400">
-                    <Briefcase size={24} />
-                  </div>
-                ) : (
-                  <div className="w-16 h-16 rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400 dark:text-gray-500 text-xl font-semibold">
-                    {recentStudentDetail.user.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
+              <UserAvatar result={recentStudentDetail} />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <p className="text-[16px] font-semibold text-gray-900 dark:text-white">{recentStudentDetail.user.name}</p>
                   {recentStudentDetail.user_type === 'employee' && (
-                    <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900">Funcionário</span>
+                    <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900">Colaborador</span>
                   )}
                 </div>
                 <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5">{getUserIdentifier(recentStudentDetail.user, recentStudentDetail.user_type)}</p>
@@ -1958,31 +1944,32 @@ export function PrintFlowPage() {
         ) : null}
       </Modal>
 
-      {/* ── Not in Lyceum confirmation modal ── */}
+      {/* ── Not in source system confirmation modal ── */}
       <Modal
-        open={!!notInLyceumModal}
-        onClose={() => setNotInLyceumModal(null)}
-        title="Matrícula não encontrada no Lyceum"
+        open={!!notInSystemModal}
+        onClose={cancelNotInSystem}
+        title="Matrícula não encontrada no Perseus"
         size="sm"
       >
         <p className="text-[15px] text-gray-700 dark:text-gray-200">
-          A matrícula <strong>{notInLyceumModal?.registration_number}</strong> não foi encontrada no Lyceum.
+          A matrícula <strong>{notInSystemModal?.registration_number}</strong> não foi encontrada no Perseus.
         </p>
         <p className="text-[14px] text-gray-500 dark:text-gray-400 mt-1">
           Deseja prosseguir mesmo assim? O registro será criado em modo de contingência.
         </p>
         <div className="flex gap-2 mt-5">
-          <Button variant="secondary" onClick={() => setNotInLyceumModal(null)} size="sm">
+          <Button variant="secondary" onClick={cancelNotInSystem} size="sm">
             Cancelar
           </Button>
           <Button
             onClick={() => {
-              const action = notInLyceumModal?.confirm;
-              setNotInLyceumModal(null);
+              const action = notInSystemModal?.confirm;
+              setNotInSystemModal(null);
               action?.();
             }}
             className="flex-1 justify-center"
             size="sm"
+            autoFocus
           >
             Prosseguir assim mesmo
           </Button>

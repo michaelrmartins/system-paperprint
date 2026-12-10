@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../lib/api';
+import { UserAvatar } from '../components/UserAvatar';
+import { computeTodayTotals, formatTodaySummary } from '../lib/todaySummary';
 import { IdentifyResult, getUserIdentifier, getUserDetail } from '../types';
 import { Spinner } from '../components/Spinner';
 import { Modal } from '../components/Modal';
@@ -199,8 +201,7 @@ export function TodayPage() {
     return true;
   });
 
-  const totalPrinted = users.reduce((a, u) => a + u.total_printed, 0);
-  const ownUsersCount = users.filter(u => u.total_printed > 0).length;
+  const todayTotals = computeTodayTotals(users);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -215,9 +216,7 @@ export function TodayPage() {
         <div>
           <h1 className="text-[20px] font-semibold text-gray-900 dark:text-white">Impressões de Hoje</h1>
           <p className="text-[14px] text-gray-500 dark:text-gray-400 mt-0.5">
-            {ownUsersCount} usuário{ownUsersCount !== 1 ? 's' : ''} · {totalPrinted} folhas impressas
-            {todayWaste.error_sheets > 0 && ` · ${todayWaste.error_sheets} erros`}
-            {todayWaste.blank_sheets > 0 && ` · ${todayWaste.blank_sheets} em branco`}
+            {formatTodaySummary(todayTotals, todayWaste)}
           </p>
         </div>
       </div>
@@ -403,7 +402,7 @@ export function TodayPage() {
       <Modal
         open={!!selectedUser}
         onClose={() => setSelectedUser(null)}
-        title={selectedUser?.user_type === 'employee' ? 'Detalhes do Funcionário' : 'Detalhes do Aluno'}
+        title={selectedUser?.user_type === 'employee' ? 'Detalhes do Colaborador' : 'Detalhes do Aluno'}
         size="xl"
       >
         {detailLoading ? (
@@ -412,28 +411,12 @@ export function TodayPage() {
           <div className="space-y-5">
             {/* Header with photo */}
             <div className="flex gap-4">
-              <div className="shrink-0">
-                {userDetail.photo ? (
-                  <img
-                    src={`data:image/jpeg;base64,${userDetail.photo}`}
-                    alt={userDetail.user.name}
-                    className="w-16 h-16 rounded-xl object-cover border border-white/60 dark:border-white/10 shadow-sm"
-                  />
-                ) : userDetail.user_type === 'employee' ? (
-                  <div className="w-16 h-16 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900/50 flex items-center justify-center text-blue-400">
-                    <Briefcase size={24} />
-                  </div>
-                ) : (
-                  <div className="w-16 h-16 rounded-xl bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400 dark:text-gray-500 text-xl font-semibold">
-                    {userDetail.user.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
+              <UserAvatar result={userDetail} />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <p className="text-[16px] font-semibold text-gray-900 dark:text-white">{userDetail.user.name}</p>
                   {userDetail.user_type === 'employee' && (
-                    <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50">Funcionário</span>
+                    <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50">Colaborador</span>
                   )}
                 </div>
                 <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5">{getUserIdentifier(userDetail.user, userDetail.user_type)}</p>

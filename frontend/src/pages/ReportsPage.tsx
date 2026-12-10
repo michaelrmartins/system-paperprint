@@ -279,7 +279,7 @@ export function ReportsPage() {
     { key: 'course',          label: 'Por Curso' },
     { key: 'period',          label: 'Por Período' },
     { key: 'top',             label: 'Top Alunos' },
-    { key: 'employees',       label: 'Funcionários' },
+    { key: 'employees',       label: 'Colaboradores' },
     { key: 'monthly',         label: 'Mensal' },
     { key: 'daily',           label: 'Diário' },
     { key: 'hours',           label: 'Horários de Pico' },
@@ -822,7 +822,7 @@ export function ReportsPage() {
             <TableWrap>
               <table className="w-full text-[14px]">
                 <thead className="bg-gray-50/80 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800">
-                  <tr><Th>#</Th><Th>Funcionário</Th><Th>Código</Th><Th>Departamento</Th><Th right>Folhas</Th></tr>
+                  <tr><Th>#</Th><Th>Colaborador</Th><Th>Código</Th><Th>Departamento</Th><Th right>Folhas</Th></tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100/80 dark:divide-gray-800/50">
                   {rows.map((r, i) => (

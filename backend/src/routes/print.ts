@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { requireAuth } from '../middleware/auth.js';
 import { registerPrint, registerContingencyPrint, calculateStackedDebits, adjustEntry } from '../services/printService.js';
 import { JwtPayload, StackedDebit, UserType } from '../types/index.js';
-import { detectUserType } from '../lib/documentUtils.js';
+import { resolveUserType } from '../services/userTypeResolver.js';
 import { db } from '../db/knex.js';
 import { broadcast } from '../lib/sseEmitter.js';
 
@@ -88,7 +88,7 @@ export async function printRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'INVALID_REQUEST' });
     }
 
-    const resolvedType: UserType = user_type ?? detectUserType(identifier);
+    const resolvedType: UserType = user_type ?? (await resolveUserType(identifier));
 
     const operation = await registerContingencyPrint(operator.sub, identifier, sheets, resolvedType);
     broadcast('print_registered', { operation_id: operation.id });

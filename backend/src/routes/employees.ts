@@ -3,7 +3,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { findOrCreateEmployee } from '../services/employeeService.js';
 import * as situatorClient from '../clients/situatorClient.js';
 import * as nasajonClient from '../clients/nasajonClient.js';
-import { detectUserType } from '../lib/documentUtils.js';
+import { resolveUserType } from '../services/userTypeResolver.js';
 import { db } from '../db/knex.js';
 import { JwtPayload } from '../types/index.js';
 
@@ -50,7 +50,7 @@ export async function employeeRoutes(app: FastifyInstance) {
     const operator = req.user as JwtPayload;
 
     // If the document looks like a student number, redirect to the student flow
-    if (detectUserType(code) === 'student') {
+    if ((await resolveUserType(code)) === 'student') {
       return reply.status(422).send({ error: 'USE_STUDENT_IDENTIFY', registration_number: code });
     }
 
@@ -104,7 +104,7 @@ export async function employeeRoutes(app: FastifyInstance) {
     const doc = person.Document;
 
     // If it resolves to a student format, let the caller know to use the student endpoint
-    if (detectUserType(doc) === 'student') {
+    if ((await resolveUserType(doc)) === 'student') {
       return reply.status(422).send({ error: 'USE_STUDENT_IDENTIFY', registration_number: doc });
     }
 

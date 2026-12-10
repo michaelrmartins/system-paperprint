@@ -242,13 +242,18 @@ async function seed() {
 
   // Employee and stacking settings
   const employeeSettings = [
-    { key: 'employee_daily_quota', value: '10', description: 'Cota diária de folhas por funcionário' },
-    { key: 'allow_cross_type_stacking', value: 'false', description: 'Permite empilhamento entre alunos e funcionários' },
-    { key: 'allow_employee_employee_stacking', value: 'false', description: 'Permite funcionário emprestar cota de outro funcionário' },
+    { key: 'employee_daily_quota', value: '10', description: 'Cota diária de folhas por colaborador' },
+    { key: 'allow_cross_type_stacking', value: 'false', description: 'Permite empilhamento entre alunos e colaboradores' },
+    { key: 'allow_employee_employee_stacking', value: 'false', description: 'Permite colaborador emprestar cota de outro colaborador' },
+    { key: 'allow_student_without_registration', value: 'false', description: 'Permite atender aluno com situação "Sem Matrícula"' },
   ];
   for (const entry of employeeSettings) {
     const has = await db('settings').where('key', entry.key).first();
     if (!has) await db('settings').insert(entry);
+    // Descriptions are system-managed: keep existing rows in sync with the current wording
+    else if (has.description !== entry.description) {
+      await db('settings').where('key', entry.key).update({ description: entry.description });
+    }
   }
 
   const adminLogin = process.env.SEED_ADMIN_LOGIN || 'admin';

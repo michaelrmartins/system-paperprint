@@ -103,13 +103,18 @@ export interface JwtPayload {
   role: UserRole;
 }
 
-export interface LyceumStudent {
-  aluno: string;
-  nome_compl: string;
-  nome_social: string | null;
-  nome_curso: string;
-  nome_serie: string;
-  pessoa: string;
+export interface EnrollmentStatus {
+  code: string; // Perseus status.codigo, e.g. MAT, PMA, CAN
+  name: string; // Perseus status.nome, shown to the operator as-is
+}
+
+export interface PerseusStudent {
+  registration_number: string;
+  person_code: string;
+  name: string;
+  course: string;
+  period: string;
+  enrollment_status: EnrollmentStatus;
 }
 
 export interface SituatorPerson {

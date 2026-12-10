@@ -2,14 +2,36 @@ import { FastifyInstance } from 'fastify';
 import { requireAuth } from '../middleware/auth.js';
 import { findOrCreateStudent } from '../services/studentService.js';
 import { findOrCreateEmployee } from '../services/employeeService.js';
-import { detectUserType } from '../lib/documentUtils.js';
+import { resolveUserType } from '../services/userTypeResolver.js';
 import * as situatorClient from '../clients/situatorClient.js';
 import * as vectorAIClient from '../clients/vectorAIClient.js';
-import * as lyceumClient from '../clients/lyceumClient.js';
+import * as perseusClient from '../clients/perseusClient.js';
 import { db } from '../db/knex.js';
-import { JwtPayload } from '../types/index.js';
+import { JwtPayload, EnrollmentStatus } from '../types/index.js';
 
 const TODAY_EXPR = `DATE(print_operations.created_at AT TIME ZONE 'America/Sao_Paulo') = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date`;
+
+function isNoRegistration(status: string): boolean {
+  const normalized = status
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .trim()
+    .toLowerCase();
+  return normalized === 'sem matricula';
+}
+
+// When the enrollment status is "Sem Matrícula" and the admin toggle is enabled,
+// the student is allowed through without any warning.
+async function allowNoRegistration(status: string): Promise<boolean> {
+  if (!isNoRegistration(status)) return false;
+  const row = await db('settings').where('key', 'allow_student_without_registration').first();
+  return row?.value === 'true';
+}
+
+async function isEnrollmentAllowed(status: EnrollmentStatus): Promise<boolean> {
+  if (perseusClient.ALLOWED_ENROLLMENT_CODES.has(status.code)) return true;
+  return allowNoRegistration(status.name);
+}
 
 async function logInvalidDocument(
   document: string,
@@ -30,7 +52,16 @@ async function logInvalidDocument(
 }
 
 export async function studentRoutes(app: FastifyInstance) {
-  // Identify by manual registration number — contingency allowed when Lyceum is down
+  // Tells the frontend which identify endpoint to call for a typed document.
+  // Needed because new AAAASSS registrations may collide with employee codes.
+  app.get('/identify/user-type', { preHandler: requireAuth(['operator', 'admin']) }, async (req, reply) => {
+    const { document } = req.query as { document?: string };
+    const doc = document?.trim();
+    if (!doc) return reply.status(400).send({ error: 'MISSING_REGISTRATION_NUMBER' });
+    return { user_type: await resolveUserType(doc) };
+  });
+
+  // Identify by manual registration number — contingency allowed when Perseus is down
   app.post('/students/identify/manual', { preHandler: requireAuth(['operator', 'admin']) }, async (req, reply) => {
     const { registration_number } = req.body as { registration_number: string };
     const { force, context = 'primary', primary_student_id } = req.query as { force?: string; context?: string; primary_student_id?: string };
@@ -40,18 +71,18 @@ export async function studentRoutes(app: FastifyInstance) {
     const reg = registration_number.trim();
     const operator = req.user as JwtPayload;
 
-    const enrollmentStatus = await lyceumClient.getStudentEnrollmentStatus(reg);
-    if (enrollmentStatus !== null && enrollmentStatus !== 'Matriculado') {
+    const enrollmentStatus = await perseusClient.getStudentEnrollmentStatus(reg);
+    if (enrollmentStatus !== null && !(await isEnrollmentAllowed(enrollmentStatus))) {
       const primaryId = primary_student_id ? parseInt(primary_student_id) : null;
-      await logInvalidDocument(reg, enrollmentStatus, context === 'loan' ? 'loan' : 'primary', 'manual', operator.sub, primaryId);
-      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus });
+      await logInvalidDocument(reg, enrollmentStatus.name, context === 'loan' ? 'loan' : 'primary', 'manual', operator.sub, primaryId);
+      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus.name });
     }
 
     try {
       return await findOrCreateStudent(reg, { strict: false, force: force === 'true' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'STUDENT_NOT_IN_LYCEUM') return reply.status(422).send({ error: 'STUDENT_NOT_IN_LYCEUM', registration_number: reg });
+      if (msg === 'STUDENT_NOT_IN_PERSEUS') return reply.status(422).send({ error: 'STUDENT_NOT_IN_PERSEUS', registration_number: reg });
       if (msg === 'STUDENT_NOT_FOUND') return reply.status(404).send({ error: 'STUDENT_NOT_FOUND' });
       throw err;
     }
@@ -81,7 +112,7 @@ export async function studentRoutes(app: FastifyInstance) {
     const doc = person.Document;
 
     // Route to employee service when Document is not student format
-    if (detectUserType(doc) === 'employee') {
+    if ((await resolveUserType(doc)) === 'employee') {
       try {
         return await findOrCreateEmployee(doc, { strict: false, force: force === 'true' });
       } catch (err) {
@@ -93,18 +124,18 @@ export async function studentRoutes(app: FastifyInstance) {
       }
     }
 
-    const enrollmentStatus = await lyceumClient.getStudentEnrollmentStatus(doc);
-    if (enrollmentStatus !== null && enrollmentStatus !== 'Matriculado') {
+    const enrollmentStatus = await perseusClient.getStudentEnrollmentStatus(doc);
+    if (enrollmentStatus !== null && !(await isEnrollmentAllowed(enrollmentStatus))) {
       const primaryId = primary_student_id ? parseInt(primary_student_id) : null;
-      await logInvalidDocument(doc, enrollmentStatus, context === 'loan' ? 'loan' : 'primary', 'rfid', operator.sub, primaryId);
-      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus });
+      await logInvalidDocument(doc, enrollmentStatus.name, context === 'loan' ? 'loan' : 'primary', 'rfid', operator.sub, primaryId);
+      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus.name });
     }
 
     try {
       return await findOrCreateStudent(doc, { strict: false, force: force === 'true' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'STUDENT_NOT_IN_LYCEUM') return reply.status(422).send({ error: 'STUDENT_NOT_IN_LYCEUM', registration_number: doc });
+      if (msg === 'STUDENT_NOT_IN_PERSEUS') return reply.status(422).send({ error: 'STUDENT_NOT_IN_PERSEUS', registration_number: doc });
       if (msg === 'STUDENT_NOT_FOUND') return reply.status(404).send({ error: 'STUDENT_NOT_FOUND' });
       throw err;
     }
@@ -133,7 +164,7 @@ export async function studentRoutes(app: FastifyInstance) {
     const doc = recognition.matricula;
 
     // Route to employee service when document is not student format
-    if (detectUserType(doc) === 'employee') {
+    if ((await resolveUserType(doc)) === 'employee') {
       try {
         const result = await findOrCreateEmployee(doc, { strict: false, force: force === 'true' });
         return { ...result, confidence: recognition.confidence, box: recognition.box };
@@ -146,11 +177,11 @@ export async function studentRoutes(app: FastifyInstance) {
       }
     }
 
-    const enrollmentStatus = await lyceumClient.getStudentEnrollmentStatus(doc);
-    if (enrollmentStatus !== null && enrollmentStatus !== 'Matriculado') {
+    const enrollmentStatus = await perseusClient.getStudentEnrollmentStatus(doc);
+    if (enrollmentStatus !== null && !(await isEnrollmentAllowed(enrollmentStatus))) {
       const primaryId = primary_student_id ? parseInt(primary_student_id) : null;
-      await logInvalidDocument(doc, enrollmentStatus, context === 'loan' ? 'loan' : 'primary', 'facial', operator.sub, primaryId);
-      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus, box: recognition.box });
+      await logInvalidDocument(doc, enrollmentStatus.name, context === 'loan' ? 'loan' : 'primary', 'facial', operator.sub, primaryId);
+      return reply.status(403).send({ error: 'STUDENT_NOT_ENROLLED', situation_detail: enrollmentStatus.name, box: recognition.box });
     }
 
     try {
@@ -158,7 +189,7 @@ export async function studentRoutes(app: FastifyInstance) {
       return { ...result, confidence: recognition.confidence, box: recognition.box };
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (msg === 'STUDENT_NOT_IN_LYCEUM') return reply.status(422).send({ error: 'STUDENT_NOT_IN_LYCEUM', registration_number: doc, box: recognition.box });
+      if (msg === 'STUDENT_NOT_IN_PERSEUS') return reply.status(422).send({ error: 'STUDENT_NOT_IN_PERSEUS', registration_number: doc, box: recognition.box });
       if (msg === 'STUDENT_NOT_FOUND') return reply.status(404).send({ error: 'STUDENT_NOT_FOUND' });
       throw err;
     }
@@ -396,14 +427,14 @@ export async function studentRoutes(app: FastifyInstance) {
     return { as_primary: asPrimary, as_lender: loanEntries };
   });
 
-  // Photo for a student — Lyceum already caches with Redis, so no DB caching needed
+  // Photo for a student — the Perseus middleware already caches it, so no DB caching needed
   app.get('/students/:id/photo', { preHandler: requireAuth(['operator', 'auditor', 'admin']) }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const student = await db('students').where('id', parseInt(id)).first();
     if (!student) return reply.status(404).send({ error: 'NOT_FOUND' });
     if (!student.person_code) return { photo: null };
     try {
-      const photo = await lyceumClient.getStudentPhoto(student.person_code);
+      const photo = await perseusClient.getStudentPhoto(student.person_code);
       return { photo };
     } catch {
       return { photo: null };
