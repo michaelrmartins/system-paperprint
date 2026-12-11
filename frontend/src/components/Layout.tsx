@@ -13,15 +13,48 @@ import api from '../lib/api';
 
 const APP_VERSION = '2.0.0';
 
+type PerseusHealthStatus = 'ok' | 'degraded' | 'down' | 'offline';
+
+interface PerseusHealth {
+  available: boolean;
+  status: PerseusHealthStatus;
+  checked_at: string | null;
+  api: { status: 'ok' | 'error'; latency_ms: number | null } | null;
+  cache: { status: 'ok' | 'error'; latency_ms: number | null } | null;
+  status_page: { status: 'ok' | 'error'; components: { name: string; status: string }[] } | null;
+}
+
+const PERSEUS_STATUS_UI: Record<PerseusHealthStatus, { dot: string; text: string; label: string; detail: string }> = {
+  ok:       { dot: 'bg-emerald-500', text: 'text-gray-400 dark:text-gray-500', label: 'Perseus',
+              detail: 'Operacional' },
+  degraded: { dot: 'bg-amber-400',   text: 'text-amber-600',                   label: 'Perseus (sem cache)',
+              detail: 'Funcionando sem cache — as consultas podem ficar mais lentas' },
+  down:     { dot: 'bg-red-400',     text: 'text-red-500',                     label: 'Perseus fora',
+              detail: 'O middleware não alcança o Perseus — identificação em modo de contingência' },
+  offline:  { dot: 'bg-red-400',     text: 'text-red-500',                     label: 'Middleware fora',
+              detail: 'Middleware acadêmico inacessível — identificação em modo de contingência' },
+};
+
+// Instatus component states, e.g. OPERATIONAL, DEGRADEDPERFORMANCE, PARTIALOUTAGE, MAJOROUTAGE
+function vendorStatusLabel(raw: string): string {
+  const key = raw.replace(/[^a-z]/gi, '').toUpperCase();
+  if (key === 'OPERATIONAL') return 'Operacional';
+  if (key.startsWith('DEGRADED')) return 'Lentidão';
+  if (key.startsWith('PARTIAL')) return 'Interrupção parcial';
+  if (key.startsWith('MAJOR')) return 'Fora do ar';
+  if (key.includes('MAINTENANCE')) return 'Em manutenção';
+  return raw;
+}
+
 function PerseusStatus() {
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<PerseusHealth | null>(null);
 
   const check = useCallback(async () => {
     try {
-      const res = await api.get<{ available: boolean }>('/health/perseus');
-      setAvailable(res.data.available);
+      const res = await api.get<PerseusHealth>('/health/perseus');
+      setHealth(res.data);
     } catch {
-      setAvailable(false);
+      setHealth({ available: false, status: 'offline', checked_at: null, api: null, cache: null, status_page: null });
     }
   }, []);
 
@@ -31,17 +64,56 @@ function PerseusStatus() {
     return () => clearInterval(id);
   }, [check]);
 
-  if (available === null) return null;
+  if (health === null) return null;
+
+  const ui = PERSEUS_STATUS_UI[health.status];
+  const vendorIssues = (health.status_page?.components ?? []).filter((c) => vendorStatusLabel(c.status) !== 'Operacional');
+  const rows: { name: string; value: string; ok: boolean }[] = [
+    { name: 'Middleware', value: health.status === 'offline' ? 'Inacessível' : 'No ar', ok: health.status !== 'offline' },
+  ];
+  if (health.api) rows.push({ name: 'API do Perseus', value: health.api.status === 'ok' ? `${health.api.latency_ms ?? '—'} ms` : 'Erro', ok: health.api.status === 'ok' });
+  if (health.cache) rows.push({ name: 'Cache', value: health.cache.status === 'ok' ? 'Ativo' : 'Fora', ok: health.cache.status === 'ok' });
+  for (const c of health.status_page?.components ?? []) {
+    const label = vendorStatusLabel(c.status);
+    rows.push({ name: `Status page · ${c.name}`, value: label, ok: label === 'Operacional' });
+  }
 
   return (
-    <div
-      className="mt-3 flex items-center gap-2 px-3 py-2 rounded-xl cursor-default"
-      title={available ? 'Perseus disponível' : 'Sistema em modo de Contingência'}
-    >
-      <span className={`shrink-0 w-2 h-2 rounded-full ${available ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-      <span className={`text-[12px] font-medium ${available ? 'text-gray-400 dark:text-gray-500' : 'text-amber-600'}`}>
-        Perseus
-      </span>
+    <div className="group relative mt-3" tabIndex={0} aria-label={`Perseus: ${ui.detail}`}>
+      <div className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-default group-focus-visible:ring-2 group-focus-visible:ring-gray-400">
+        <span
+          className={`shrink-0 w-2 h-2 rounded-full ${ui.dot} ${vendorIssues.length > 0 ? 'ring-2 ring-amber-300/80 ring-offset-1 ring-offset-white dark:ring-offset-gray-900' : ''}`}
+        />
+        <span className={`text-[12px] font-medium ${ui.text}`}>{ui.label}</span>
+      </div>
+
+      {/* Details on hover / keyboard focus */}
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-0 bottom-full mb-2 w-64 z-50 opacity-0 translate-y-1 transition-[opacity,transform] duration-150 ease-out group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0"
+      >
+        <div className="p-3 rounded-xl bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass dark:shadow-glass-dark">
+          <p className="text-[12px] font-semibold text-gray-900 dark:text-white">{ui.detail}</p>
+          <ul className="mt-2 space-y-1">
+            {rows.map((r) => (
+              <li key={r.name} className="flex items-center justify-between gap-3 text-[12px]">
+                <span className="text-gray-500 dark:text-gray-400 truncate">{r.name}</span>
+                <span className={`shrink-0 font-medium ${r.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>{r.value}</span>
+              </li>
+            ))}
+          </ul>
+          {vendorIssues.length > 0 && health.status === 'ok' && (
+            <p className="mt-2 text-[11px] text-gray-400 dark:text-gray-500">
+              A página de status do fornecedor reporta instabilidade, mas o acesso da faculdade está funcionando.
+            </p>
+          )}
+          {health.checked_at && (
+            <p className="mt-2 text-[11px] text-gray-400 dark:text-gray-500">
+              Verificado às {new Date(health.checked_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

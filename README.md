@@ -112,6 +112,8 @@ O Perseus substituiu o Lyceum como fonte dos dados dos alunos. O acesso é feito
 2. `GET /pessoas/obter-por-codigo?codigo=<pessoa>&perfil=A` → nome, matrículas, status, curso e período
 3. `GET /pessoas/foto?codigo=<pessoa>` → foto (binário, convertida para base64)
 
+O indicador "Perseus" no menu lateral usa `GET /health/dependencies` do middleware (via `GET /health/perseus` do backend, a cada 30s). Os estados são: operacional (verde), sem cache (âmbar), Perseus fora ou middleware fora (vermelho). Ao passar o mouse, ele mostra a latência da API, o cache e a página de status do fornecedor. Em middlewares antigos, sem esse endpoint, o backend usa uma consulta simples.
+
 Liberam a impressão os status `MAT` (Matriculado) e `PMA` (Pré-Matrícula). Um aluno sem nenhuma matrícula recebe o status "Sem Matrícula", controlado pela configuração `allow_student_without_registration`. A autenticação por chave (`PERSEUS_API_KEY`) já está pronta e só é enviada quando preenchida.
 
 ### Aluno ou colaborador?

@@ -141,8 +141,73 @@ export async function getStudentPhoto(personCode: string): Promise<string> {
   return bytes.toString('base64');
 }
 
-export async function isAvailable(): Promise<boolean> {
-  const result = await studentExists('0');
-  if (result === null) logger.warn('Perseus API unavailable');
-  return result !== null;
+// ok       = middleware and Perseus API reachable, cache working
+// degraded = Redis down: middleware answers without cache (slower)
+// down     = middleware up, but it cannot reach Perseus (or its credentials are invalid)
+// offline  = middleware itself unreachable
+export type PerseusHealthStatus = 'ok' | 'degraded' | 'down' | 'offline';
+
+export interface PerseusHealth {
+  status: PerseusHealthStatus;
+  checked_at: string | null;
+  api: { status: 'ok' | 'error'; latency_ms: number | null } | null;
+  cache: { status: 'ok' | 'error'; latency_ms: number | null } | null;
+  // Vendor status page: informative only, it never changes the overall status
+  status_page: { status: 'ok' | 'error'; components: { name: string; status: string }[] } | null;
+}
+
+interface RawCheck {
+  status?: 'ok' | 'error';
+  latencyMs?: number;
+  components?: { name: string; status: string }[];
+}
+
+interface RawDependencies {
+  status?: 'ok' | 'degraded' | 'down';
+  checkedAt?: string;
+  checks?: { redis?: RawCheck; perseusApi?: RawCheck; perseusStatusPage?: RawCheck };
+}
+
+function toCheck(raw: RawCheck | undefined) {
+  return raw?.status ? { status: raw.status, latency_ms: raw.latencyMs ?? null } : null;
+}
+
+// Uses GET /health/dependencies (200 = ok/degraded, 503 = down). The middleware
+// checks each dependency with a 5s timeout and reuses the result for 30s.
+export async function getHealth(): Promise<PerseusHealth> {
+  const url = `${BASE_URL}/health/dependencies`;
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: authHeaders(), signal: AbortSignal.timeout(Math.max(TIMEOUT_MS, 7000)) });
+  } catch (err) {
+    logger.warn({ url, err }, 'Perseus middleware unreachable');
+    return { status: 'offline', checked_at: null, api: null, cache: null, status_page: null };
+  }
+
+  // Older middleware without the health endpoint: fall back to a cheap lookup
+  if (res.status === 404) {
+    const reachable = (await studentExists('0')) !== null;
+    return { status: reachable ? 'ok' : 'offline', checked_at: null, api: null, cache: null, status_page: null };
+  }
+
+  let body: RawDependencies;
+  try {
+    body = (await res.json()) as RawDependencies;
+  } catch {
+    logger.warn({ url, status: res.status }, 'Perseus health: unreadable response');
+    return { status: 'offline', checked_at: null, api: null, cache: null, status_page: null };
+  }
+
+  const status: PerseusHealthStatus =
+    body.status === 'ok' || body.status === 'degraded' || body.status === 'down' ? body.status : 'down';
+  if (status !== 'ok') logger.warn({ status, checks: body.checks }, 'Perseus health not ok');
+
+  const page = body.checks?.perseusStatusPage;
+  return {
+    status,
+    checked_at: body.checkedAt ?? null,
+    api: toCheck(body.checks?.perseusApi),
+    cache: toCheck(body.checks?.redis),
+    status_page: page?.status ? { status: page.status, components: page.components ?? [] } : null,
+  };
 }

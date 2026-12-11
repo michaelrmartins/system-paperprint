@@ -82,8 +82,9 @@ app.get('/events/stream', async (req, reply) => {
 app.get('/health', async () => ({ ok: true, ts: new Date().toISOString() }));
 
 app.get('/health/perseus', { preHandler: requireAuth(['operator', 'auditor', 'admin']) }, async () => {
-  const available = await perseusClient.isAvailable();
-  return { available };
+  const health = await perseusClient.getHealth();
+  // available: academic lookups work (with or without cache) — otherwise identification runs in contingency
+  return { available: health.status === 'ok' || health.status === 'degraded', ...health };
 });
 
 app.get('/health/situator', async () => {
