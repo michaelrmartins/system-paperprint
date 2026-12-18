@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import api from '../lib/api';
 import { Spinner } from '../components/Spinner';
@@ -6,12 +7,12 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { formatDate, ENTRY_TYPE_LABELS } from '../lib/format';
+import { REPORT_MENU_GROUPS, parseReportTab } from '../lib/reportMenu';
 import { AuditEntry, InternalPrintEvent } from '../types';
 import { Search, ChevronRight, ChevronDown } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type ReportTab = 'course' | 'period' | 'top' | 'monthly' | 'daily' | 'hours' | 'operator' | 'loan-type' | 'identify-method' | 'history' | 'audit' | 'invalid-docs' | 'employees' | 'waste' | 'internal-prints';
 
 interface CourseRow    { course: string; total_sheets: string }
 interface PeriodRow    { period: string; course: string; total_sheets: string }
@@ -133,7 +134,7 @@ function Card({ children }: { children: React.ReactNode }) {
 }
 
 function TableWrap({ children }: { children: React.ReactNode }) {
-  return <div className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark overflow-hidden">{children}</div>;
+  return <div className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark overflow-x-auto">{children}</div>;
 }
 
 function Th({ children, right }: { children: React.ReactNode; right?: boolean }) {
@@ -143,7 +144,8 @@ function Th({ children, right }: { children: React.ReactNode; right?: boolean })
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export function ReportsPage() {
   const { theme } = useTheme();
-  const [tab, setTab] = useState<ReportTab>('course');
+  const [searchParams] = useSearchParams();
+  const tab = parseReportTab(searchParams.get('tab'));
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [data, setData] = useState<unknown[]>([]);
@@ -288,57 +290,43 @@ export function ReportsPage() {
     finally { setHistSearching(false); }
   };
 
-  const tabs: { key: ReportTab; label: string }[] = [
-    { key: 'course',          label: 'Por Curso' },
-    { key: 'period',          label: 'Por Período' },
-    { key: 'top',             label: 'Top Alunos' },
-    { key: 'employees',       label: 'Colaboradores' },
-    { key: 'monthly',         label: 'Mensal' },
-    { key: 'daily',           label: 'Diário' },
-    { key: 'hours',           label: 'Horários de Pico' },
-    { key: 'operator',        label: 'Por Operador' },
-    { key: 'loan-type',       label: 'Próprias vs Emp.' },
-    { key: 'identify-method', label: 'Identificação' },
-    { key: 'internal-prints', label: 'Impressão Interna' },
-    { key: 'waste',           label: 'Erros e Folhas em Branco' },
-    { key: 'history',         label: 'Histórico' },
-    { key: 'audit',           label: 'Auditoria' },
-    { key: 'invalid-docs',    label: 'Docs. Inválidos' },
-  ];
+  const activeGroup = REPORT_MENU_GROUPS.find(g => g.items.some(i => i.key === tab));
+  const activeItem = activeGroup?.items.find(i => i.key === tab);
 
   const noData = !loading && data.length === 0 && tab !== 'history' && tab !== 'hours' && tab !== 'waste' && tab !== 'internal-prints';
 
   return (
     <div className="space-y-4">
-      <h1 className="text-[20px] font-semibold text-gray-900 dark:text-white">Relatórios</h1>
-
-      {/* Tabs */}
-      <div className="flex gap-1 p-1 bg-gray-100/80 dark:bg-gray-800/60 rounded-xl overflow-x-auto">
-        {tabs.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
-            className={`shrink-0 px-3 py-2 rounded-lg text-[13px] font-medium transition-all ${tab === t.key ? 'bg-white dark:bg-gray-700 shadow-sm text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Filters */}
-      {tab !== 'history' && (
-        <div className="flex gap-2 items-end flex-wrap">
-          {tab === 'monthly' ? (
-            <input type="number" value={year} onChange={e => setYear(e.target.value)}
-              className="w-24 px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" placeholder="Ano" />
-          ) : (
-            <>
-              <input type="date" value={start} onChange={e => setStart(e.target.value)}
-                className="px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" />
-              <input type="date" value={end} onChange={e => setEnd(e.target.value)}
-                className="px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" />
-            </>
+      {/* Header + filters */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div className="min-w-0">
+          {activeGroup && (
+            <p className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
+              Relatórios · {activeGroup.title}
+            </p>
           )}
-          <Button onClick={load} loading={loading} size="sm" variant="secondary">Filtrar</Button>
+          <h1 className="text-[20px] font-semibold text-gray-900 dark:text-white truncate">
+            {activeItem?.label ?? 'Relatórios'}
+          </h1>
         </div>
-      )}
+
+        {tab !== 'history' && (
+          <div className="flex gap-2 items-center flex-wrap">
+            {tab === 'monthly' ? (
+              <input type="number" value={year} onChange={e => setYear(e.target.value)}
+                className="w-24 px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" placeholder="Ano" />
+            ) : (
+              <>
+                <input type="date" value={start} onChange={e => setStart(e.target.value)}
+                  className="px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" />
+                <input type="date" value={end} onChange={e => setEnd(e.target.value)}
+                  className="px-3 py-2 text-[14px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 dark:focus:border-gray-500 bg-white/70 dark:bg-gray-900/70 text-gray-900 dark:text-white" />
+              </>
+            )}
+            <Button onClick={load} loading={loading} size="sm" variant="secondary">Filtrar</Button>
+          </div>
+        )}
+      </div>
 
       {loading && <div className="flex justify-center py-12"><Spinner /></div>}
       {loadError && <p className="text-center text-[15px] text-red-500 py-12">{loadError}</p>}

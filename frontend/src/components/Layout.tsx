@@ -1,9 +1,10 @@
 import { ReactNode, useState, useEffect, useCallback } from 'react';
-import { NavLink, useNavigate, Link } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { Printer, List, BarChart2, Settings, FileEdit, LogOut, Sun, Moon, KeyRound, ChevronDown } from 'lucide-react';
 import { ROLE_LABELS } from '../lib/format';
+import { REPORT_MENU_GROUPS, parseReportTab } from '../lib/reportMenu';
 import { PrinterWidget } from './PrinterWidget';
 import { Modal } from './Modal';
 import { Button } from './Button';
@@ -267,8 +268,17 @@ export function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+
+  const isReportsRoute = location.pathname === '/reports';
+  const activeReportTab = parseReportTab(new URLSearchParams(location.search).get('tab'));
+  const [reportsOpen, setReportsOpen] = useState(isReportsRoute);
+
+  useEffect(() => {
+    setReportsOpen(isReportsRoute);
+  }, [isReportsRoute]);
 
   const handleLogout = () => {
     logout();
@@ -353,24 +363,101 @@ export function Layout({ children }: { children: ReactNode }) {
         <nav className="shrink-0 w-48">
           <div className="sticky top-20">
             <ul className="space-y-1">
-              {visibleItems.map((item) => (
-                <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    end={item.to === '/'}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 px-4 py-3 rounded-xl text-[14px] font-medium transition-all duration-150 ${
-                        isActive
-                          ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900 shadow-sm'
-                          : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100/80 dark:hover:bg-gray-800/80 hover:text-gray-900 dark:hover:text-white'
-                      }`
-                    }
-                  >
-                    {item.icon}
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
+              {visibleItems.map((item) => {
+                if (item.to === '/reports') {
+                  return (
+                    <li key={item.to}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isReportsRoute) {
+                            setReportsOpen((v) => !v);
+                          } else {
+                            setReportsOpen(true);
+                            navigate('/reports');
+                          }
+                        }}
+                        aria-expanded={reportsOpen}
+                        className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-[14px] font-medium transition-all duration-150 ${
+                          isReportsRoute
+                            ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900 shadow-sm'
+                            : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100/80 dark:hover:bg-gray-800/80 hover:text-gray-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          {item.icon}
+                          {item.label}
+                        </span>
+                        <ChevronDown
+                          size={15}
+                          className={`transition-transform duration-200 ${reportsOpen ? 'rotate-180' : ''} ${
+                            isReportsRoute ? 'opacity-80' : 'text-gray-400 dark:text-gray-500'
+                          }`}
+                        />
+                      </button>
+
+                      {/* Collapsible reports submenu */}
+                      <div
+                        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                          reportsOpen ? 'grid-rows-[1fr] opacity-100 mt-1.5' : 'grid-rows-[0fr] opacity-0'
+                        }`}
+                      >
+                        <div className="overflow-hidden">
+                          <div className="ml-3 pl-2.5 border-l border-gray-200/80 dark:border-gray-800 space-y-2.5 py-1 max-h-[58vh] overflow-y-auto pr-0.5">
+                            {REPORT_MENU_GROUPS.map((group) => (
+                              <div key={group.title} className="space-y-0.5">
+                                <p className="px-2 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
+                                  {group.title}
+                                </p>
+                                {group.items.map((rep) => {
+                                  const Icon = rep.icon;
+                                  const isSelected = isReportsRoute && activeReportTab === rep.key;
+                                  return (
+                                    <Link
+                                      key={rep.key}
+                                      to={`/reports?tab=${rep.key}`}
+                                      className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12.5px] transition-all duration-150 ${
+                                        isSelected
+                                          ? 'bg-gray-900/10 dark:bg-white/15 text-gray-900 dark:text-white font-semibold'
+                                          : 'text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-100/80 dark:hover:bg-gray-800/60 hover:text-gray-900 dark:hover:text-white'
+                                      }`}
+                                    >
+                                      <Icon
+                                        size={13}
+                                        className={`shrink-0 ${isSelected ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500'}`}
+                                      />
+                                      <span className="truncate">{rep.label}</span>
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                }
+
+                return (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.to === '/'}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 px-4 py-3 rounded-xl text-[14px] font-medium transition-all duration-150 ${
+                          isActive
+                            ? 'bg-gray-900 dark:bg-white text-white dark:text-gray-900 shadow-sm'
+                            : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100/80 dark:hover:bg-gray-800/80 hover:text-gray-900 dark:hover:text-white'
+                        }`
+                      }
+                    >
+                      {item.icon}
+                      {item.label}
+                    </NavLink>
+                  </li>
+                );
+              })}
             </ul>
             <PrinterWidget />
             <PerseusStatus />
