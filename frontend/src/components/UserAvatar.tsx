@@ -45,11 +45,15 @@ export function UserAvatar({ result, size = 'md' }: UserAvatarProps) {
 
   const [photo, setPhoto] = useState<string | null>(result.photo);
   const [loading, setLoading] = useState(isStudent && !result.photo);
-  const [imageReady, setImageReady] = useState(false);
+  // Tracks which photo finished decoding. Comparing against the current photo
+  // (instead of a boolean reset in the effect) avoids a race: inline photos
+  // (employees, from Nasajon) can fire onLoad before the effect runs, and a
+  // reset there would leave the image stuck at opacity 0.
+  const [readyPhoto, setReadyPhoto] = useState<string | null>(null);
+  const imageReady = photo !== null && readyPhoto === photo;
 
   useEffect(() => {
     setPhoto(result.photo);
-    setImageReady(false);
     if (!isStudent || result.photo) {
       setLoading(false);
       return;
@@ -71,7 +75,11 @@ export function UserAvatar({ result, size = 'md' }: UserAvatarProps) {
         <img
           src={`data:image/jpeg;base64,${photo}`}
           alt={user.name}
-          onLoad={() => setImageReady(true)}
+          ref={(img) => {
+            // A data URI may already be decoded when the element mounts
+            if (img?.complete && img.naturalWidth > 0) setReadyPhoto(photo);
+          }}
+          onLoad={() => setReadyPhoto(photo)}
           className={`w-full h-full object-cover transition-[opacity,transform,filter] duration-300 ease-out ${
             imageReady ? 'opacity-100 scale-100 blur-0' : 'opacity-0 scale-105 blur-sm'
           }`}
