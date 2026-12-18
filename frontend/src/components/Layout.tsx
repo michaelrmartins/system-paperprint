@@ -2,7 +2,7 @@ import { ReactNode, useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
-import { Printer, List, BarChart2, Settings, FileEdit, LogOut, Sun, Moon, KeyRound, ChevronDown } from 'lucide-react';
+import { Printer, List, BarChart2, Settings, FileEdit, LogOut, Sun, Moon, KeyRound, ChevronDown, ChevronRight } from 'lucide-react';
 import { ROLE_LABELS } from '../lib/format';
 import { REPORT_MENU_GROUPS, parseReportTab } from '../lib/reportMenu';
 import { PrinterWidget } from './PrinterWidget';
@@ -274,11 +274,21 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const isReportsRoute = location.pathname === '/reports';
   const activeReportTab = parseReportTab(new URLSearchParams(location.search).get('tab'));
+  const activeReportGroup =
+    REPORT_MENU_GROUPS.find((g) => g.items.some((i) => i.key === activeReportTab))?.title ??
+    REPORT_MENU_GROUPS[0].title;
   const [reportsOpen, setReportsOpen] = useState(isReportsRoute);
+  const [openGroup, setOpenGroup] = useState<string>(activeReportGroup);
 
   useEffect(() => {
     setReportsOpen(isReportsRoute);
   }, [isReportsRoute]);
+
+  useEffect(() => {
+    if (isReportsRoute) {
+      setOpenGroup(activeReportGroup);
+    }
+  }, [isReportsRoute, activeReportGroup]);
 
   const handleLogout = () => {
     logout();
@@ -396,42 +406,75 @@ export function Layout({ children }: { children: ReactNode }) {
                         />
                       </button>
 
-                      {/* Collapsible reports submenu */}
+                      {/* Collapsible reports submenu (single-group accordion) */}
                       <div
                         className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
                           reportsOpen ? 'grid-rows-[1fr] opacity-100 mt-1.5' : 'grid-rows-[0fr] opacity-0'
                         }`}
                       >
                         <div className="overflow-hidden">
-                          <div className="ml-3 pl-2.5 border-l border-gray-200/80 dark:border-gray-800 space-y-2.5 py-1 max-h-[58vh] overflow-y-auto pr-0.5">
-                            {REPORT_MENU_GROUPS.map((group) => (
-                              <div key={group.title} className="space-y-0.5">
-                                <p className="px-2 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
-                                  {group.title}
-                                </p>
-                                {group.items.map((rep) => {
-                                  const Icon = rep.icon;
-                                  const isSelected = isReportsRoute && activeReportTab === rep.key;
-                                  return (
-                                    <Link
-                                      key={rep.key}
-                                      to={`/reports?tab=${rep.key}`}
-                                      className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12.5px] transition-all duration-150 ${
-                                        isSelected
-                                          ? 'bg-gray-900/10 dark:bg-white/15 text-gray-900 dark:text-white font-semibold'
-                                          : 'text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-100/80 dark:hover:bg-gray-800/60 hover:text-gray-900 dark:hover:text-white'
-                                      }`}
-                                    >
-                                      <Icon
-                                        size={13}
-                                        className={`shrink-0 ${isSelected ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500'}`}
-                                      />
-                                      <span className="truncate">{rep.label}</span>
-                                    </Link>
-                                  );
-                                })}
-                              </div>
-                            ))}
+                          <div className="ml-3 pl-2 border-l border-gray-200/80 dark:border-gray-800 space-y-1 py-1">
+                            {REPORT_MENU_GROUPS.map((group) => {
+                              const isGroupOpen = openGroup === group.title;
+                              const hasActiveItem = isReportsRoute && group.items.some((i) => i.key === activeReportTab);
+                              return (
+                                <div key={group.title}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenGroup(group.title)}
+                                    aria-expanded={isGroupOpen}
+                                    className={`w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+                                      isGroupOpen
+                                        ? 'text-gray-900 dark:text-white bg-gray-100/70 dark:bg-gray-800/60'
+                                        : 'text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100/50 dark:hover:bg-gray-800/40'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-1.5 truncate">
+                                      <span className="truncate">{group.title}</span>
+                                      {hasActiveItem && !isGroupOpen && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-gray-900 dark:bg-white shrink-0" />
+                                      )}
+                                    </span>
+                                    <ChevronRight
+                                      size={12}
+                                      className={`shrink-0 transition-transform duration-200 ${isGroupOpen ? 'rotate-90 text-gray-700 dark:text-gray-300' : ''}`}
+                                    />
+                                  </button>
+
+                                  <div
+                                    className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                                      isGroupOpen ? 'grid-rows-[1fr] opacity-100 mt-0.5' : 'grid-rows-[0fr] opacity-0'
+                                    }`}
+                                  >
+                                    <div className="overflow-hidden">
+                                      <div className="space-y-0.5 pl-1 pb-1">
+                                        {group.items.map((rep) => {
+                                          const Icon = rep.icon;
+                                          const isSelected = isReportsRoute && activeReportTab === rep.key;
+                                          return (
+                                            <Link
+                                              key={rep.key}
+                                              to={`/reports?tab=${rep.key}`}
+                                              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12.5px] transition-all duration-150 ${
+                                                isSelected
+                                                  ? 'bg-gray-900/10 dark:bg-white/15 text-gray-900 dark:text-white font-semibold'
+                                                  : 'text-gray-500 dark:text-gray-400 font-medium hover:bg-gray-100/80 dark:hover:bg-gray-800/60 hover:text-gray-900 dark:hover:text-white'
+                                              }`}
+                                            >
+                                              <Icon
+                                                size={13}
+                                                className={`shrink-0 ${isSelected ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-gray-500'}`}
+                                              />
+                                              <span className="truncate">{rep.label}</span>
+                                            </Link>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       </div>
