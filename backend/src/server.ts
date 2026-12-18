@@ -13,6 +13,7 @@ import { reportRoutes } from './routes/reports.js';
 import { systemUserRoutes } from './routes/systemUsers.js';
 import { zabbixRoutes } from './routes/zabbix.js';
 import { wasteRoutes } from './routes/waste.js';
+import { internalPrintRoutes } from './routes/internalPrints.js';
 import * as perseusClient from './clients/perseusClient.js';
 import * as situatorClient from './clients/situatorClient.js';
 import * as nasajonClient from './clients/nasajonClient.js';
@@ -39,6 +40,7 @@ await app.register(reportRoutes);
 await app.register(systemUserRoutes);
 await app.register(zabbixRoutes);
 await app.register(wasteRoutes);
+await app.register(internalPrintRoutes);
 
 // SSE stream — clients subscribe here for real-time push events
 app.get('/events/stream', async (req, reply) => {

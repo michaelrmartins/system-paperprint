@@ -5,8 +5,8 @@ import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { Spinner } from '../components/Spinner';
 import { extractApiError } from '../lib/errors';
-import { AlertTriangle, FileX, Search } from 'lucide-react';
-import { PrintEntry, PrintOperation } from '../types';
+import { AlertTriangle, Building2, FileX, Search } from 'lucide-react';
+import { InternalPrintEvent, PrintEntry, PrintOperation } from '../types';
 import { formatDate, ENTRY_TYPE_LABELS, STATUS_LABELS } from '../lib/format';
 
 interface OperationWithEntries {
@@ -35,6 +35,7 @@ export function AdjustEntryPage() {
   const [searchError, setSearchError] = useState('');
 
   const [wasteEvents, setWasteEvents] = useState<WasteEventAdjust[]>([]);
+  const [internalEvents, setInternalEvents] = useState<InternalPrintEvent[]>([]);
 
   const [adjustEntry, setAdjustEntry] = useState<PrintEntry | null>(null);
   const [newSheets, setNewSheets] = useState('');
@@ -50,13 +51,22 @@ export function AdjustEntryPage() {
   const [adjustWasteError, setAdjustWasteError] = useState('');
   const [confirmAdjustWaste, setConfirmAdjustWaste] = useState(false);
 
+  const [adjustInternal, setAdjustInternal] = useState<InternalPrintEvent | null>(null);
+  const [newInternalSheets, setNewInternalSheets] = useState('');
+  const [internalReason, setInternalReason] = useState('');
+  const [adjustingInternal, setAdjustingInternal] = useState(false);
+  const [adjustInternalError, setAdjustInternalError] = useState('');
+  const [confirmAdjustInternal, setConfirmAdjustInternal] = useState(false);
+
   useEffect(() => {
     Promise.all([
       api.get<{ operations: Array<PrintOperation & { entries: PrintEntry[] }> }>('/print/operations/recent'),
       api.get<{ events: WasteEventAdjust[] }>('/waste/recent?limit=20'),
-    ]).then(([opsRes, wasteRes]) => {
+      api.get<{ events: InternalPrintEvent[] }>('/internal-prints/recent?limit=20'),
+    ]).then(([opsRes, wasteRes, internalRes]) => {
       setOperations(opsRes.data.operations.map((op) => ({ operation: op, entries: op.entries })));
       setWasteEvents(wasteRes.data.events);
+      setInternalEvents(internalRes.data.events);
     }).finally(() => setLoadingRecent(false));
   }, []);
 
@@ -138,6 +148,29 @@ export function AdjustEntryPage() {
     }
   };
 
+  const submitAdjustInternal = async () => {
+    if (!adjustInternal) return;
+    setAdjustingInternal(true);
+    setAdjustInternalError('');
+    try {
+      await api.patch(`/internal-prints/${adjustInternal.id}`, {
+        sheets: parseInt(newInternalSheets, 10),
+        reason: internalReason.trim(),
+      });
+      setInternalEvents((prev) =>
+        prev.map((item) => item.id === adjustInternal.id ? { ...item, sheets: parseInt(newInternalSheets, 10) } : item)
+      );
+      setAdjustInternal(null);
+      setNewInternalSheets('');
+      setInternalReason('');
+      setConfirmAdjustInternal(false);
+    } catch (err) {
+      setAdjustInternalError(extractApiError(err));
+    } finally {
+      setAdjustingInternal(false);
+    }
+  };
+
   const entryDisplayName = (e: PrintEntry) => e.user_name ?? e.student_name ?? '—';
 
   return (
@@ -169,7 +202,7 @@ export function AdjustEntryPage() {
       ) : (
         <>
           {/* Regular print operations */}
-          {operations.length === 0 && wasteEvents.length === 0 ? (
+          {operations.length === 0 && internalEvents.length === 0 && wasteEvents.length === 0 ? (
             <p className="text-center text-[15px] text-gray-400 dark:text-gray-500 py-8">Nenhuma operação registrada.</p>
           ) : (
             <div className="space-y-3">
@@ -218,6 +251,41 @@ export function AdjustEntryPage() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Internal print events section */}
+          {internalEvents.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-[12px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest px-1">Impressões internas</p>
+              {internalEvents.map((item) => (
+                <div key={`internal-${item.id}`} className="bg-white/70 dark:bg-white/5 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark overflow-hidden animate-fadeIn">
+                  <div className="px-5 py-3.5 border-b border-gray-100 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-800/60 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400">
+                        <Building2 size={15} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-semibold text-gray-900 dark:text-white truncate">
+                          Impressão interna #{item.id}
+                          {item.note && <span className="ml-2 font-normal text-gray-700 dark:text-gray-200">· {item.note}</span>}
+                        </p>
+                        <p className="text-[12px] text-gray-400 dark:text-gray-500 mt-0.5">
+                          op. por {item.operator_login} · {formatDate(item.created_at)}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[14px] font-bold text-gray-700 dark:text-gray-200">{item.sheets} fls</span>
+                  </div>
+                  <div className="flex items-center justify-between px-5 py-3">
+                    <p className="text-[13px] text-gray-400 dark:text-gray-500">Soma no total do dia sem debitar cota.</p>
+                    <Button variant="ghost" size="sm"
+                      onClick={() => { setAdjustInternal(item); setNewInternalSheets(String(item.sheets)); setInternalReason(''); setAdjustInternalError(''); }}>
+                      Ajustar
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -414,6 +482,71 @@ export function AdjustEntryPage() {
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" onClick={() => setConfirmAdjustWaste(false)}>Voltar</Button>
           <Button onClick={submitAdjustWaste} loading={adjustingWaste} className="flex-1 justify-center" size="sm">
+            Confirmar ajuste
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Internal print adjust modal step 1 */}
+      <Modal open={!!adjustInternal && !confirmAdjustInternal} onClose={() => setAdjustInternal(null)} title="Ajustar Impressão Interna" size="sm">
+        <p className="text-[14px] text-gray-500 dark:text-gray-400 mb-4">
+          Registro #{adjustInternal?.id}{adjustInternal?.note ? ` · ${adjustInternal.note}` : ''} · op. por {adjustInternal?.operator_login} · atual: <strong>{adjustInternal?.sheets} folhas</strong>
+        </p>
+        <div className="space-y-3">
+          <Input
+            label="Novo valor (folhas)"
+            type="number" min="0" step="1"
+            value={newInternalSheets}
+            onChange={(e) => setNewInternalSheets(e.target.value.replace(/[^0-9]/g, ''))}
+            autoFocus
+          />
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[13px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Motivo (obrigatório)</label>
+            <textarea
+              value={internalReason}
+              onChange={(e) => setInternalReason(e.target.value)}
+              rows={3}
+              placeholder="Descreva o motivo do ajuste..."
+              className="w-full px-3 py-2 text-[15px] border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-200 resize-none bg-white/70 dark:bg-gray-900/70 dark:text-white dark:placeholder:text-gray-600"
+            />
+          </div>
+        </div>
+        <div className="flex gap-2 mt-4">
+          <Button variant="secondary" size="sm" onClick={() => setAdjustInternal(null)}>Cancelar</Button>
+          <Button onClick={() => setConfirmAdjustInternal(true)} disabled={newInternalSheets === '' || !internalReason.trim()} className="flex-1 justify-center" size="sm">
+            Avançar
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Internal print adjust confirm modal step 2 */}
+      <Modal open={confirmAdjustInternal} onClose={() => setConfirmAdjustInternal(false)} title="Confirmar Ajuste" size="sm">
+        <div className="space-y-2 mb-4">
+          <div className="flex justify-between text-[14px]">
+            <span className="text-gray-500 dark:text-gray-400">Registro</span>
+            <span className="font-medium dark:text-white">#{adjustInternal?.id}</span>
+          </div>
+          <div className="flex justify-between text-[14px]">
+            <span className="text-gray-500 dark:text-gray-400">Tipo</span>
+            <span className="font-medium dark:text-white">Impressão interna</span>
+          </div>
+          <div className="flex justify-between text-[14px]">
+            <span className="text-gray-500 dark:text-gray-400">Alteração</span>
+            <span className="dark:text-white">
+              <span className="line-through text-gray-400 dark:text-gray-500">{adjustInternal?.sheets}</span>
+              {' '}&rarr;{' '}
+              <strong>{newInternalSheets} folhas</strong>
+            </span>
+          </div>
+          <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
+            <p className="text-[13px] text-gray-500 dark:text-gray-400">Motivo:</p>
+            <p className="text-[14px] text-gray-700 dark:text-gray-200 italic mt-0.5">"{internalReason}"</p>
+          </div>
+        </div>
+        {adjustInternalError && <p className="text-[14px] text-red-500 dark:text-red-400 mb-3">{adjustInternalError}</p>}
+        <div className="flex gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setConfirmAdjustInternal(false)}>Voltar</Button>
+          <Button onClick={submitAdjustInternal} loading={adjustingInternal} className="flex-1 justify-center" size="sm">
             Confirmar ajuste
           </Button>
         </div>

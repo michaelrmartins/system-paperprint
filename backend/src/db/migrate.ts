@@ -201,6 +201,23 @@ async function migrate() {
     });
   }
 
+  // internal_prints table — institutional/lab prints without user identifier (counts toward daily total)
+  await createTableIfMissing('internal_prints', (t) => {
+    t.increments('id').primary();
+    t.integer('sheets').notNullable();
+    t.integer('operator_id').notNullable().references('id').inTable('system_users');
+    t.text('note').nullable();
+    t.timestamp('created_at', { useTz: true }).defaultTo(db.fn.now());
+  });
+
+  // Allow audit_log to record internal print adjustments
+  const hasAuditInternalPrintId = await db.schema.hasColumn('audit_log', 'internal_print_id');
+  if (!hasAuditInternalPrintId) {
+    await db.schema.table('audit_log', (t) => {
+      t.integer('internal_print_id').nullable().references('id').inTable('internal_prints');
+    });
+  }
+
   // Add preferences JSONB column to system_users for storing user preferences (e.g. theme)
   const hasPreferences = await db.schema.hasColumn('system_users', 'preferences');
   if (!hasPreferences) {

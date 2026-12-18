@@ -6,12 +6,12 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { formatDate, ENTRY_TYPE_LABELS } from '../lib/format';
-import { AuditEntry } from '../types';
+import { AuditEntry, InternalPrintEvent } from '../types';
 import { Search, ChevronRight, ChevronDown } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type ReportTab = 'course' | 'period' | 'top' | 'monthly' | 'daily' | 'hours' | 'operator' | 'loan-type' | 'identify-method' | 'history' | 'audit' | 'invalid-docs' | 'employees' | 'waste';
+type ReportTab = 'course' | 'period' | 'top' | 'monthly' | 'daily' | 'hours' | 'operator' | 'loan-type' | 'identify-method' | 'history' | 'audit' | 'invalid-docs' | 'employees' | 'waste' | 'internal-prints';
 
 interface CourseRow    { course: string; total_sheets: string }
 interface PeriodRow    { period: string; course: string; total_sheets: string }
@@ -20,6 +20,9 @@ interface EmployeeRow  { id: number; name: string; employee_code: string; depart
 interface WasteEvent   { id: number; type: 'error' | 'blank'; sheets: number; operator_login: string; created_at: string }
 interface WasteDayRow  { day: string; type: 'error' | 'blank'; total_sheets: number; total_events: number }
 interface WasteSummary { error_sheets: number; blank_sheets: number; total_events: number; events: WasteEvent[]; by_date: WasteDayRow[] }
+interface InternalPrintDayRow      { day: string; total_sheets: number; total_events: number }
+interface InternalPrintOperatorRow { operator: string; total_sheets: number; total_events: number }
+interface InternalPrintsSummary    { total_sheets: number; total_events: number; events: InternalPrintEvent[]; by_date: InternalPrintDayRow[]; by_operator: InternalPrintOperatorRow[] }
 interface MonthlyRow   { month: number; total_sheets: string; total_operations: string }
 interface DailyRow     { day: string; total_sheets: string; total_operations: string }
 interface HourRow      { hour: number; total_operations: number; total_sheets: number }
@@ -164,6 +167,9 @@ export function ReportsPage() {
   // Waste tab
   const [wasteSummary, setWasteSummary] = useState<WasteSummary | null>(null);
 
+  // Internal prints tab
+  const [internalSummary, setInternalSummary] = useState<InternalPrintsSummary | null>(null);
+
   // Invalid docs pagination
   const [invDocsPage, setInvDocsPage] = useState(1);
   const INV_DOCS_PAGE_SIZE = 10;
@@ -191,6 +197,12 @@ export function ReportsPage() {
         return;
       }
 
+      if (tab === 'internal-prints') {
+        const res = await api.get<InternalPrintsSummary>(`/internal-prints/summary?${params}`);
+        setInternalSummary(res.data);
+        return;
+      }
+
       const ep: Record<string, string> = {
         course: '/reports/by-course', period: '/reports/by-period',
         top: '/reports/top-students', monthly: '/reports/monthly',
@@ -214,6 +226,7 @@ export function ReportsPage() {
   useEffect(() => {
     setData([]);
     setWasteSummary(null);
+    setInternalSummary(null);
     setLoadError('');
     setExpandedPeriods(new Set());
     setPeriodStudents({});
@@ -286,13 +299,14 @@ export function ReportsPage() {
     { key: 'operator',        label: 'Por Operador' },
     { key: 'loan-type',       label: 'Próprias vs Emp.' },
     { key: 'identify-method', label: 'Identificação' },
+    { key: 'internal-prints', label: 'Impressão Interna' },
     { key: 'waste',           label: 'Erros e Folhas em Branco' },
     { key: 'history',         label: 'Histórico' },
     { key: 'audit',           label: 'Auditoria' },
     { key: 'invalid-docs',    label: 'Docs. Inválidos' },
   ];
 
-  const noData = !loading && data.length === 0 && tab !== 'history' && tab !== 'hours' && tab !== 'waste';
+  const noData = !loading && data.length === 0 && tab !== 'history' && tab !== 'hours' && tab !== 'waste' && tab !== 'internal-prints';
 
   return (
     <div className="space-y-4">
@@ -714,21 +728,36 @@ export function ReportsPage() {
       {!loading && tab === 'audit' && data.length > 0 && (
         <TableWrap>
           <div className="divide-y divide-gray-100/80 dark:divide-gray-800/50">
-            {(data as AuditEntry[]).map(r => (
-              <div key={r.id} className="px-5 py-4">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <p className="text-[14px] font-medium text-gray-900 dark:text-white">{r.student_name}</p>
-                    <p className="text-[13px] text-gray-500 dark:text-gray-400">{r.registration_number} · por {r.operator_login}</p>
+            {(data as AuditEntry[]).map(r => {
+              const title = r.internal_print_id
+                ? 'Impressão interna'
+                : r.waste_id
+                  ? (r.waste_type === 'error' ? 'Erro de impressão' : 'Folhas em branco')
+                  : (r.user_name ?? r.student_name ?? '—');
+              const identifier = r.user_identifier ?? r.registration_number;
+              const refLabel = r.internal_print_id
+                ? `Impressão interna #${r.internal_print_id}`
+                : r.waste_id
+                  ? `Registro #${r.waste_id}`
+                  : `Lançamento #${r.entry_id}`;
+              return (
+                <div key={r.id} className="px-5 py-4">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <p className="text-[14px] font-medium text-gray-900 dark:text-white">{title}</p>
+                      <p className="text-[13px] text-gray-500 dark:text-gray-400">
+                        {identifier ? `${identifier} · ` : ''}por {r.operator_login}
+                      </p>
+                    </div>
+                    <span className="text-[12px] text-gray-400 dark:text-gray-500 shrink-0">{formatDate(r.created_at)}</span>
                   </div>
-                  <span className="text-[12px] text-gray-400 dark:text-gray-500 shrink-0">{formatDate(r.created_at)}</span>
+                  <p className="text-[13px] text-gray-600 dark:text-gray-300 mt-1.5">
+                    {refLabel}: <span className="line-through">{r.previous_value}</span> &rarr; <strong>{r.new_value} folhas</strong>
+                  </p>
+                  <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 italic">"{r.reason}"</p>
                 </div>
-                <p className="text-[13px] text-gray-600 dark:text-gray-300 mt-1.5">
-                  Lançamento #{r.entry_id}: <span className="line-through">{r.previous_value}</span> &rarr; <strong>{r.new_value} folhas</strong>
-                </p>
-                <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 italic">"{r.reason}"</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </TableWrap>
       )}
@@ -837,6 +866,87 @@ export function ReportsPage() {
                 </tbody>
               </table>
             </TableWrap>
+          </div>
+        );
+      })()}
+
+      {/* ── Internal prints ── */}
+      {!loading && tab === 'internal-prints' && internalSummary && (() => {
+        const avg = internalSummary.total_events > 0
+          ? (internalSummary.total_sheets / internalSummary.total_events).toFixed(1)
+          : '0';
+        const fmtDay = (d: string) => { const [y, m, dd] = String(d).slice(0, 10).split('-'); return dd ? `${dd}/${m}/${y.slice(2)}` : d; };
+        const revOps = [...internalSummary.by_operator].reverse();
+        const barColor = theme === 'dark' ? '#60a5fa' : '#2563eb';
+
+        return (
+          <div className="space-y-4">
+            {/* Stat cards */}
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                { label: 'Total de folhas', value: internalSummary.total_sheets, color: 'text-blue-600 dark:text-blue-400' },
+                { label: 'Registros', value: internalSummary.total_events, color: 'text-gray-900 dark:text-white' },
+                { label: 'Média por registro', value: avg, color: 'text-gray-600 dark:text-gray-300' },
+              ].map(item => (
+                <div key={item.label} className="bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark p-4 text-center">
+                  <p className={`text-[28px] font-bold ${item.color}`}>{item.value}</p>
+                  <p className="text-[12px] text-gray-500 dark:text-gray-400 mt-0.5">{item.label}</p>
+                </div>
+              ))}
+            </div>
+
+            {internalSummary.events.length > 0 && (
+              <div className="grid grid-cols-2 gap-4">
+                <Card>
+                  <p className="text-[13px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Folhas por dia</p>
+                  <ReactECharts
+                    option={vBar(internalSummary.by_date.map(r => fmtDay(r.day)), internalSummary.by_date.map(r => r.total_sheets), 'Folhas', barColor, theme)}
+                    style={{ height: '220px' }} opts={{ renderer: 'svg' }} />
+                </Card>
+                <Card>
+                  <p className="text-[13px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Por operador</p>
+                  <ReactECharts
+                    option={hBar(revOps.map(r => r.operator), revOps.map(r => r.total_sheets), 'Folhas', 6, theme)}
+                    style={{ height: '220px' }} opts={{ renderer: 'svg' }} />
+                </Card>
+              </div>
+            )}
+
+            {/* Events table */}
+            {internalSummary.events.length > 0 ? (
+              <TableWrap>
+                <table className="w-full text-[14px]">
+                  <thead className="bg-gray-50/80 dark:bg-gray-800/50 border-b border-gray-100 dark:border-gray-800">
+                    <tr><Th>Observação</Th><Th>Operador</Th><Th right>Folhas</Th><Th right>Data/Hora</Th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100/80 dark:divide-gray-800/50">
+                    {internalSummary.events.map(e => (
+                      <tr key={e.id} className="hover:bg-gray-50/40 dark:hover:bg-gray-800/30">
+                        <td className="px-5 py-3 text-gray-800 dark:text-gray-100">
+                          {e.note ? e.note : <span className="text-gray-400 dark:text-gray-500">Impressão interna</span>}
+                        </td>
+                        <td className="px-5 py-3 text-gray-500 dark:text-gray-400">{e.operator_login}</td>
+                        <td className="px-5 py-3 text-right font-bold text-gray-900 dark:text-white">{e.sheets}</td>
+                        <td className="px-5 py-3 text-right text-gray-400 dark:text-gray-500 whitespace-nowrap">
+                          {new Date(e.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/40">
+                    <tr>
+                      <td colSpan={2} className="px-5 py-3 text-[13px] text-gray-500 dark:text-gray-400">
+                        {internalSummary.total_events} registro{internalSummary.total_events !== 1 ? 's' : ''}
+                      </td>
+                      <td className="px-5 py-3 text-right font-bold">{internalSummary.total_sheets}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </TableWrap>
+            ) : (
+              <p className="text-center text-[15px] text-gray-400 dark:text-gray-500 py-12">Sem impressões internas registradas para o período.</p>
+            )}
           </div>
         );
       })()}

@@ -90,7 +90,10 @@ export interface PrintOperation {
 
 export interface AuditEntry {
   id: number;
-  entry_id: number;
+  entry_id: number | null;
+  waste_id?: number | null;
+  internal_print_id?: number | null;
+  waste_type?: 'error' | 'blank' | null;
   operator_id: number;
   previous_value: number;
   new_value: number;
@@ -102,6 +105,20 @@ export interface AuditEntry {
   // legacy
   student_name?: string;
   registration_number?: string;
+}
+
+export interface InternalPrintEvent {
+  id: number;
+  sheets: number;
+  note: string | null;
+  operator_login: string;
+  created_at: string;
+}
+
+export interface InternalPrintsToday {
+  total_sheets: number;
+  total_events: number;
+  events: InternalPrintEvent[];
 }
 
 export interface SystemUser {

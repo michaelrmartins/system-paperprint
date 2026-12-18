@@ -2,10 +2,10 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../lib/api';
 import { UserAvatar } from '../components/UserAvatar';
 import { computeTodayTotals, formatTodaySummary } from '../lib/todaySummary';
-import { IdentifyResult, getUserIdentifier, getUserDetail } from '../types';
+import { IdentifyResult, InternalPrintsToday, getUserIdentifier, getUserDetail } from '../types';
 import { Spinner } from '../components/Spinner';
 import { Modal } from '../components/Modal';
-import { Search, Clock, Printer, TrendingUp, TrendingDown, Keyboard, CreditCard, Camera, Briefcase, AlertTriangle, FileX } from 'lucide-react';
+import { Search, Clock, Printer, TrendingUp, TrendingDown, Keyboard, CreditCard, Camera, Briefcase, AlertTriangle, FileX, Building2 } from 'lucide-react';
 import { SYNC_STATUS_LABELS } from '../lib/format';
 import { useSSE } from '../hooks/useSSE';
 
@@ -111,6 +111,7 @@ type FilterType = 'all' | 'own' | 'borrowed';
 export function TodayPage() {
   const [users, setUsers] = useState<TodayUser[]>([]);
   const [todayWaste, setTodayWaste] = useState<WasteToday>({ error_sheets: 0, blank_sheets: 0, events: [] });
+  const [todayInternal, setTodayInternal] = useState<InternalPrintsToday>({ total_sheets: 0, total_events: 0, events: [] });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
@@ -127,9 +128,11 @@ export function TodayPage() {
     Promise.all([
       api.get<TodayUser[]>('/students/today'),
       api.get<WasteToday>('/waste/today'),
-    ]).then(([usersRes, wasteRes]) => {
+      api.get<InternalPrintsToday>('/internal-prints/today'),
+    ]).then(([usersRes, wasteRes, internalRes]) => {
       setUsers(usersRes.data);
       setTodayWaste(wasteRes.data);
+      setTodayInternal(internalRes.data);
     }).catch(() => {});
   }, []);
 
@@ -137,9 +140,11 @@ export function TodayPage() {
     Promise.all([
       api.get<TodayUser[]>('/students/today'),
       api.get<WasteToday>('/waste/today'),
-    ]).then(([usersRes, wasteRes]) => {
+      api.get<InternalPrintsToday>('/internal-prints/today'),
+    ]).then(([usersRes, wasteRes, internalRes]) => {
       setUsers(usersRes.data);
       setTodayWaste(wasteRes.data);
+      setTodayInternal(internalRes.data);
     }).finally(() => setLoading(false));
 
     const id = setInterval(fetchToday, 30_000);
@@ -201,7 +206,7 @@ export function TodayPage() {
     return true;
   });
 
-  const todayTotals = computeTodayTotals(users);
+  const todayTotals = computeTodayTotals(users, todayInternal.total_sheets);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -216,7 +221,7 @@ export function TodayPage() {
         <div>
           <h1 className="text-[20px] font-semibold text-gray-900 dark:text-white">Impressões de Hoje</h1>
           <p className="text-[14px] text-gray-500 dark:text-gray-400 mt-0.5">
-            {formatTodaySummary(todayTotals, todayWaste)}
+            {formatTodaySummary(todayTotals, todayWaste, todayInternal.total_sheets)}
           </p>
         </div>
       </div>
@@ -255,7 +260,7 @@ export function TodayPage() {
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : (
         <div className="bg-white/70 dark:bg-white/5 backdrop-blur-xl border border-white/60 dark:border-white/10 rounded-2xl shadow-glass dark:shadow-glass-dark overflow-hidden">
-          {filtered.length === 0 && (filter !== 'all' || todayWaste.events.length === 0) ? (
+          {filtered.length === 0 && (filter !== 'all' || (todayInternal.events.length === 0 && todayWaste.events.length === 0)) ? (
             <p className="text-center text-[15px] text-gray-400 dark:text-gray-500 py-12">
               {search || filter !== 'all' ? 'Nenhum resultado.' : 'Nenhuma impressão registrada hoje.'}
             </p>
@@ -366,10 +371,38 @@ export function TodayPage() {
                 </>
               )}
 
+              {/* Internal prints — only in 'all' filter */}
+              {filter === 'all' && todayInternal.events.length > 0 && (
+                <>
+                  <div className={`px-4 py-2 bg-gray-50/40 dark:bg-gray-800/40 ${filtered.length > 0 ? 'border-t border-gray-100/80 dark:border-gray-800/50' : ''}`}>
+                    <p className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">Impressões internas</p>
+                  </div>
+                  <div className="divide-y divide-gray-100/80 dark:divide-gray-800/50">
+                    {todayInternal.events.map((e) => (
+                      <div key={`internal-${e.id}`} className="flex items-center gap-3 px-4 py-2">
+                        <div className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400">
+                          <Building2 size={14} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[14px] font-medium text-gray-700 dark:text-gray-200 truncate">
+                            {e.note || 'Impressão interna'}
+                          </p>
+                          <p className="text-[12px] text-gray-400 dark:text-gray-500">{e.operator_login} · {formatTime(e.created_at)}</p>
+                        </div>
+                        <div className="text-right min-w-[44px]">
+                          <p className="text-[15px] font-bold text-gray-900 dark:text-white leading-tight">{e.sheets}</p>
+                          <p className="text-[11px] text-gray-400 dark:text-gray-500 leading-none">folhas</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
               {/* Waste events — only in 'all' filter */}
               {filter === 'all' && todayWaste.events.length > 0 && (
                 <>
-                  <div className={`px-4 py-2 bg-gray-50/40 dark:bg-gray-800/40 ${filtered.length > 0 ? 'border-t border-gray-100/80 dark:border-gray-800/50' : ''}`}>
+                  <div className={`px-4 py-2 bg-gray-50/40 dark:bg-gray-800/40 ${filtered.length > 0 || todayInternal.events.length > 0 ? 'border-t border-gray-100/80 dark:border-gray-800/50' : ''}`}>
                     <p className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">Desperdício registrado</p>
                   </div>
                   <div className="divide-y divide-gray-100/80 dark:divide-gray-800/50">

@@ -85,12 +85,14 @@ export async function reportRoutes(app: FastifyInstance) {
       .orderBy('month');
   });
 
-  // Audit log — dual JOIN for entry user
+  // Audit log — supports entry, waste, and internal print adjustments
   app.get('/reports/audit', { preHandler: requireAuth(['operator', 'auditor', 'admin']) }, async (req) => {
     const { start, end } = req.query as { start?: string; end?: string };
     return db('audit_log')
       .join('system_users', 'audit_log.operator_id', 'system_users.id')
-      .join('entries', 'audit_log.entry_id', 'entries.id')
+      .leftJoin('entries', 'audit_log.entry_id', 'entries.id')
+      .leftJoin('print_waste', 'audit_log.waste_id', 'print_waste.id')
+      .leftJoin('internal_prints', 'audit_log.internal_print_id', 'internal_prints.id')
       .leftJoin('students', function () {
         this.on('entries.user_type', db.raw("'student'")).andOn('entries.user_id', 'students.id');
       })
@@ -99,11 +101,13 @@ export async function reportRoutes(app: FastifyInstance) {
       })
       .modify((q) => {
         if (start) q.where('audit_log.created_at', '>=', start);
-        if (end) q.where('audit_log.created_at', '<=', end);
+        if (end) q.where('audit_log.created_at', '<=', `${end}T23:59:59`);
       })
       .select(
         'audit_log.id',
         'audit_log.entry_id',
+        'audit_log.waste_id',
+        'audit_log.internal_print_id',
         'audit_log.operator_id',
         'audit_log.previous_value',
         'audit_log.new_value',
@@ -111,6 +115,7 @@ export async function reportRoutes(app: FastifyInstance) {
         db.raw(`to_char(audit_log.created_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD"T"HH24:MI:SS') as created_at`),
         'system_users.login as operator_login',
         'entries.user_type',
+        'print_waste.type as waste_type',
         db.raw("COALESCE(students.name, employees.name) as user_name"),
         db.raw("COALESCE(students.registration_number, employees.employee_code) as user_identifier"),
       )
