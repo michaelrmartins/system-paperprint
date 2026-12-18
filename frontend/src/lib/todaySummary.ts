@@ -12,6 +12,13 @@ export function computeTodayTotals(users: { total_printed: number }[], internalS
   };
 }
 
+export function formatTodayCoreSummary(totals: TodayTotals): string {
+  return [
+    `${totals.users} usuário${totals.users !== 1 ? 's' : ''}`,
+    `${totals.printed} folha${totals.printed !== 1 ? 's' : ''} impressa${totals.printed !== 1 ? 's' : ''}`,
+  ].join(' · ');
+}
+
 export function formatTodaySummary(
   totals: TodayTotals,
   waste: { error_sheets: number; blank_sheets: number },

@@ -5,7 +5,7 @@ import { IdentifyResult, StackedDebit, InternalPrintsToday, getUserIdentifier, g
 import { resolveUserType, isAmbiguousDocument } from '../lib/documentUtils';
 import { UserAvatar } from '../components/UserAvatar';
 import { SuccessOverlay, SuccessInfo } from '../components/SuccessOverlay';
-import { computeTodayTotals, formatTodaySummary, TodayTotals } from '../lib/todaySummary';
+import { computeTodayTotals, formatTodayCoreSummary, TodayTotals } from '../lib/todaySummary';
 import { useSSE } from '../hooks/useSSE';
 import { StudentCard } from '../components/StudentCard';
 import { Modal } from '../components/Modal';
@@ -1181,24 +1181,33 @@ export function PrintFlowPage() {
         <div className="grid grid-cols-3 gap-2">
           <button
             onClick={() => { setWasteSheets(''); setWasteError(''); setWasteModal('error'); }}
-            className="flex flex-col items-center justify-center gap-1.5 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark text-[13px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50/70 dark:hover:bg-red-950/30 transition-colors text-center"
+            className="flex flex-col items-center justify-center gap-1 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark hover:bg-red-50/70 dark:hover:bg-red-950/30 transition-colors text-center"
           >
-            <AlertTriangle size={16} />
-            Erro de impressão
+            <AlertTriangle size={16} className="text-red-600 dark:text-red-400" />
+            <span className="text-[13px] font-medium text-red-600 dark:text-red-400 leading-tight">Erro de impressão</span>
+            <span className={`text-[11px] font-medium tabular-nums ${todayWaste.error_sheets > 0 ? 'text-red-500/80 dark:text-red-400/80' : 'text-gray-400 dark:text-gray-500'}`}>
+              {todayWaste.error_sheets} {todayWaste.error_sheets === 1 ? 'folha hoje' : 'folhas hoje'}
+            </span>
           </button>
           <button
             onClick={() => { setInternalSheets(''); setInternalNote(''); setInternalError(''); setInternalModalOpen(true); }}
-            className="flex flex-col items-center justify-center gap-1.5 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark text-[13px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 transition-colors text-center"
+            className="flex flex-col items-center justify-center gap-1 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark hover:bg-blue-50/70 dark:hover:bg-blue-950/30 transition-colors text-center"
           >
-            <Building2 size={16} />
-            Impressão interna
+            <Building2 size={16} className="text-blue-600 dark:text-blue-400" />
+            <span className="text-[13px] font-medium text-blue-600 dark:text-blue-400 leading-tight">Impressão interna</span>
+            <span className={`text-[11px] font-medium tabular-nums ${todayInternal.total_sheets > 0 ? 'text-blue-600/80 dark:text-blue-400/80' : 'text-gray-400 dark:text-gray-500'}`}>
+              {todayInternal.total_sheets} {todayInternal.total_sheets === 1 ? 'folha hoje' : 'folhas hoje'}
+            </span>
           </button>
           <button
             onClick={() => { resetBlankModal(); setWasteModal('blank'); }}
-            className="flex flex-col items-center justify-center gap-1.5 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark text-[13px] font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors text-center"
+            className="flex flex-col items-center justify-center gap-1 px-3 py-3 rounded-2xl bg-white/70 dark:bg-gray-900/70 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-sm dark:shadow-glass-sm-dark hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors text-center"
           >
-            <FileX size={16} />
-            Folhas em branco
+            <FileX size={16} className="text-gray-600 dark:text-gray-300" />
+            <span className="text-[13px] font-medium text-gray-600 dark:text-gray-300 leading-tight">Folhas em branco</span>
+            <span className={`text-[11px] font-medium tabular-nums ${todayWaste.blank_sheets > 0 ? 'text-gray-600 dark:text-gray-300' : 'text-gray-400 dark:text-gray-500'}`}>
+              {todayWaste.blank_sheets} {todayWaste.blank_sheets === 1 ? 'folha hoje' : 'folhas hoje'}
+            </span>
           </button>
         </div>
       )}
@@ -1209,7 +1218,7 @@ export function PrintFlowPage() {
           <div className="flex items-baseline justify-between gap-3 px-1">
             <p className="shrink-0 text-[12px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-widest">Últimas operações</p>
             {todayTotals && (
-              <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">{formatTodaySummary(todayTotals, todayWaste, todayInternal.total_sheets)}</p>
+              <p className="text-[13px] text-gray-500 dark:text-gray-400 truncate">{formatTodayCoreSummary(todayTotals)}</p>
             )}
           </div>
 
